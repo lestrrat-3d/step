@@ -34,6 +34,13 @@ Reading a file emitted by `File.Write` within the reader's limits preserves
 its values. Rewriting a file normalizes its formatting, timestamps, and
 implementation level. See `ReadLimits` for the configurable input limits.
 
+`ReadDataWithLimits` reads the first unnamed DATA section and accepts an
+omitted or incomplete exchange envelope. It returns undecoded strings as
+`RawString` and leaves reference resolution to the caller. The input byte
+limit covers the entire input, including raw strings. Entity and value limits
+apply to the selected section, and duplicate IDs and invalid record syntax
+remain errors.
+
 `ap214` owns the `AUTOMOTIVE_DESIGN` schema identity and pure constructors
 for a focused set of AP214 records: product linkage, assembly structure with
 placement transformations, 3D analytic geometry, advanced B-rep topology, the
