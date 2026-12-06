@@ -49,12 +49,20 @@ func Read(r io.Reader) (File, error) {
 // have the three standard header records and one unnamed DATA section.
 // ReadWithLimits returns a zero File on error.
 func ReadWithLimits(r io.Reader, limits ReadLimits) (File, error) {
+	p, err := newReader(r, limits)
+	if err != nil {
+		return File{}, err
+	}
+	return p.file()
+}
+
+func newReader(r io.Reader, limits ReadLimits) (*reader, error) {
 	if r == nil {
-		return File{}, errors.New("step: nil reader")
+		return nil, errors.New("step: nil reader")
 	}
 	if limits.MaxBytes < 0 || limits.MaxEntities < 0 || limits.MaxValues < 0 ||
 		limits.MaxBytes == math.MaxInt64 {
-		return File{}, errors.New("step: invalid read limits")
+		return nil, errors.New("step: invalid read limits")
 	}
 	if limits.MaxBytes == 0 {
 		limits.MaxBytes = defaultReadBytes
@@ -67,15 +75,14 @@ func ReadWithLimits(r io.Reader, limits ReadLimits) (File, error) {
 	}
 	src, err := io.ReadAll(io.LimitReader(r, limits.MaxBytes+1))
 	if err != nil {
-		return File{}, fmt.Errorf("step: read: %w", err)
+		return nil, fmt.Errorf("step: read: %w", err)
 	}
 	if int64(len(src)) > limits.MaxBytes {
-		return File{}, fmt.Errorf("%w: input exceeds %d bytes", ErrReadLimit, limits.MaxBytes)
+		return nil, fmt.Errorf("%w: input exceeds %d bytes", ErrReadLimit, limits.MaxBytes)
 	}
 	// Part 21 ignores physical line delimiters even inside tokens.
 	logical := slices.DeleteFunc(bytes.Clone(src), func(c byte) bool { return c == '\r' || c == '\n' })
-	p := reader{src: logical, physical: src, limits: limits}
-	return p.file()
+	return &reader{src: logical, physical: src, limits: limits}, nil
 }
 
 // EntitiesByID returns a new map of the file's entities keyed by instance ID.
@@ -96,6 +103,8 @@ type reader struct {
 	limits     ReadLimits
 	valueCount int
 	refs       map[uint64]int // First source offset of each reference.
+	ids        map[uint64]struct{}
+	dataOnly   bool
 }
 
 func (p *reader) errorAt(pos int, message string) *ParseError {
@@ -189,28 +198,13 @@ func (p *reader) file() (File, error) {
 		}
 	}
 
-	f := File{Header: h}
-	ids := make(map[uint64]struct{})
 	p.refs = make(map[uint64]int)
-	for p.next() == '#' {
-		if len(f.Entities) == p.limits.MaxEntities {
-			return File{}, fmt.Errorf("%w: %w", ErrReadLimit, p.fail("too many DATA entities"))
-		}
-		start := p.pos
-		e, err := p.entity()
-		if err != nil {
-			return File{}, err
-		}
-		if _, exists := ids[e.ID]; exists {
-			return File{}, p.errorAt(start, fmt.Sprintf("duplicate entity #%d", e.ID))
-		}
-		ids[e.ID] = struct{}{}
-		f.Entities = append(f.Entities, e)
+	entities, err := p.data()
+	if err != nil {
+		return File{}, err
 	}
-	for _, name := range []string{"ENDSEC", "END-ISO-10303-21"} {
-		if err := p.marker(name); err != nil {
-			return File{}, err
-		}
+	if err := p.marker("END-ISO-10303-21"); err != nil {
+		return File{}, err
 	}
 	p.next()
 	if p.pos != len(p.src) || p.comment != 0 {
@@ -219,14 +213,38 @@ func (p *reader) file() (File, error) {
 	firstMissing := len(p.src)
 	var missing uint64
 	for id, pos := range p.refs {
-		if _, exists := ids[id]; !exists && pos < firstMissing {
+		if _, exists := p.ids[id]; !exists && pos < firstMissing {
 			firstMissing, missing = pos, id
 		}
 	}
 	if missing != 0 {
 		return File{}, p.errorAt(firstMissing, fmt.Sprintf("reference #%d has no entity", missing))
 	}
-	return f, nil
+	return File{Header: h, Entities: entities}, nil
+}
+
+func (p *reader) data() ([]Entity, error) {
+	var entities []Entity
+	p.ids = make(map[uint64]struct{})
+	for p.next() == '#' {
+		if len(entities) == p.limits.MaxEntities {
+			return nil, fmt.Errorf("%w: %w", ErrReadLimit, p.fail("too many DATA entities"))
+		}
+		start := p.pos
+		e, err := p.entity()
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := p.ids[e.ID]; exists {
+			return nil, p.errorAt(start, fmt.Sprintf("duplicate entity #%d", e.ID))
+		}
+		p.ids[e.ID] = struct{}{}
+		entities = append(entities, e)
+	}
+	if err := p.marker("ENDSEC"); err != nil {
+		return nil, err
+	}
+	return entities, nil
 }
 
 func (p *reader) entity() (Entity, error) {
@@ -284,6 +302,9 @@ func (p *reader) record() (Record, error) {
 }
 
 func (p *reader) parameters(depth int) (List, error) {
+	if p.dataOnly && depth > maxValueDepth {
+		return nil, p.nestingError()
+	}
 	if err := p.expect('('); err != nil {
 		return nil, err
 	}
@@ -328,7 +349,7 @@ func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 func (p *reader) value(depth int) (Value, error) {
 	c := p.next()
 	if depth > maxValueDepth {
-		return nil, fmt.Errorf("%w: %w", ErrReadLimit, p.fail(fmt.Sprintf("value nesting exceeds %d levels", maxValueDepth)))
+		return nil, p.nestingError()
 	}
 	if p.valueCount == p.limits.MaxValues {
 		return nil, fmt.Errorf("%w: %w", ErrReadLimit, p.fail("too many parameter values"))
@@ -345,6 +366,9 @@ func (p *reader) value(depth int) (Value, error) {
 		}
 		return Reference(id), err
 	case c == '\'':
+		if p.dataOnly {
+			return p.rawString()
+		}
 		s, err := p.string()
 		return String(s), err
 	case c == '$':
@@ -393,6 +417,10 @@ func (p *reader) value(depth int) (Value, error) {
 	default:
 		return nil, p.fail("expected a parameter value")
 	}
+}
+
+func (p *reader) nestingError() error {
+	return fmt.Errorf("%w: %w", ErrReadLimit, p.fail(fmt.Sprintf("value nesting exceeds %d levels", maxValueDepth)))
 }
 
 func (p *reader) number() (Value, error) {
