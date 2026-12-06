@@ -72,3 +72,24 @@ func TestReadDataWithLimitsRefuses(t *testing.T) {
 		})
 	}
 }
+
+func TestReadDataRawStringUsesInputByteLimit(t *testing.T) {
+	t.Parallel()
+	raw := strings.Repeat("x", 33_000)
+	src := strings.Replace(string(marshal(t, sampleFile())), "'origin'", "'"+raw+"'", 1)
+	entities, err := step.ReadDataWithLimits(strings.NewReader(src), step.ReadLimits{MaxBytes: int64(len(src))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entities) == 0 || len(entities[0].Parameters) == 0 || entities[0].Parameters[0] != step.RawString(raw) {
+		t.Fatal("the raw string changed")
+	}
+	entities, err = step.ReadDataWithLimits(strings.NewReader(src), step.ReadLimits{MaxBytes: int64(len(src) - 1)})
+	if entities != nil || !errors.Is(err, step.ErrReadLimit) {
+		t.Fatalf("expected the input byte limit, got %d records and %v", len(entities), err)
+	}
+	_, err = step.Read(strings.NewReader(src))
+	if err == nil || !strings.Contains(err.Error(), "encoded string exceeds") {
+		t.Fatalf("expected the strict string length error, got %v", err)
+	}
+}
