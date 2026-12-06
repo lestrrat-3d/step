@@ -1,0 +1,437 @@
+package step
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const (
+	defaultReadBytes    = 64 << 20
+	defaultReadEntities = 1_000_000
+	defaultReadValues   = 4_000_000
+)
+
+// ReadLimits bounds input bytes, DATA entities, and parsed parameter values
+// (including aggregates and typed wrappers). Zero fields use the defaults
+// of 64 MiB, 1 million entities, and 4 million values, respectively.
+type ReadLimits struct {
+	MaxBytes    int64
+	MaxEntities int
+	MaxValues   int
+}
+
+// ErrReadLimit indicates that input exceeded a reader limit.
+var ErrReadLimit = errors.New("step: read limit exceeded")
+
+// ParseError reports the position of invalid Part 21 input. Line and Column
+// are one-based. Column counts bytes.
+type ParseError struct {
+	Line, Column int
+	Message      string
+}
+
+func (e *ParseError) Error() string {
+	return fmt.Sprintf("step: line %d, column %d: %s", e.Line, e.Column, e.Message)
+}
+
+// Read reads one Part 21 exchange file using the default limits.
+func Read(r io.Reader) (File, error) {
+	return ReadWithLimits(r, ReadLimits{})
+}
+
+// ReadWithLimits reads one Part 21 file with the given limits. The file must
+// have the three standard header records and one unnamed DATA section.
+// ReadWithLimits returns a zero File on error.
+func ReadWithLimits(r io.Reader, limits ReadLimits) (File, error) {
+	if r == nil {
+		return File{}, errors.New("step: nil reader")
+	}
+	if limits.MaxBytes < 0 || limits.MaxEntities < 0 || limits.MaxValues < 0 ||
+		limits.MaxBytes == math.MaxInt64 {
+		return File{}, errors.New("step: invalid read limits")
+	}
+	if limits.MaxBytes == 0 {
+		limits.MaxBytes = defaultReadBytes
+	}
+	if limits.MaxEntities == 0 {
+		limits.MaxEntities = defaultReadEntities
+	}
+	if limits.MaxValues == 0 {
+		limits.MaxValues = defaultReadValues
+	}
+	src, err := io.ReadAll(io.LimitReader(r, limits.MaxBytes+1))
+	if err != nil {
+		return File{}, fmt.Errorf("step: read: %w", err)
+	}
+	if int64(len(src)) > limits.MaxBytes {
+		return File{}, fmt.Errorf("%w: input exceeds %d bytes", ErrReadLimit, limits.MaxBytes)
+	}
+	// Part 21 ignores physical line delimiters even inside tokens.
+	logical := slices.DeleteFunc(bytes.Clone(src), func(c byte) bool { return c == '\r' || c == '\n' })
+	p := reader{src: logical, physical: src, limits: limits}
+	return p.file()
+}
+
+// EntitiesByID returns a new map of the file's entities keyed by instance ID.
+// Entity values share their parameter and component slices with the file.
+func (f File) EntitiesByID() map[uint64]Entity {
+	index := make(map[uint64]Entity, len(f.Entities))
+	for _, e := range f.Entities {
+		index[e.ID] = e
+	}
+	return index
+}
+
+type reader struct {
+	src        []byte
+	physical   []byte
+	pos        int
+	comment    int // Offset plus one of an unterminated comment.
+	limits     ReadLimits
+	valueCount int
+	refs       map[uint64]int // First source offset of each reference.
+}
+
+func (p *reader) errorAt(pos int, message string) *ParseError {
+	line, column := 1, 1
+	for i, c := range p.physical {
+		if c == '\r' || c == '\n' {
+			if c == '\r' || i == 0 || p.physical[i-1] != '\r' {
+				line++
+			}
+			column = 1
+			continue
+		}
+		if pos == 0 {
+			break
+		}
+		pos--
+		column++
+	}
+	return &ParseError{Line: line, Column: column, Message: message}
+}
+
+func (p *reader) fail(message string) error {
+	if p.comment != 0 {
+		return p.errorAt(p.comment-1, "unterminated comment")
+	}
+	return p.errorAt(p.pos, message)
+}
+
+func (p *reader) next() byte {
+	for p.pos < len(p.src) {
+		switch p.src[p.pos] {
+		case ' ', '\t':
+			p.pos++
+		case '/':
+			rest := p.src[p.pos:]
+			if !bytes.HasPrefix(rest, []byte("/*")) {
+				return '/'
+			}
+			end := bytes.Index(rest[2:], []byte("*/"))
+			if end < 0 {
+				p.comment = p.pos + 1
+				p.pos = len(p.src)
+				return 0
+			}
+			p.pos += end + 4
+		default:
+			return p.src[p.pos]
+		}
+	}
+	return 0
+}
+
+func (p *reader) take(c byte) bool {
+	if p.next() != c {
+		return false
+	}
+	p.pos++
+	return true
+}
+
+func (p *reader) expect(c byte) error {
+	if !p.take(c) {
+		return p.fail(fmt.Sprintf("expected %q", c))
+	}
+	return nil
+}
+
+func (p *reader) marker(name string) error {
+	p.next()
+	rest := p.src[p.pos:]
+	if len(rest) < len(name) || !strings.EqualFold(string(rest[:len(name)]), name) {
+		return p.fail("expected " + name)
+	}
+	p.pos += len(name)
+	return p.expect(';')
+}
+
+func (p *reader) file() (File, error) {
+	for _, name := range []string{"ISO-10303-21", "HEADER"} {
+		if err := p.marker(name); err != nil {
+			return File{}, err
+		}
+	}
+	h, err := p.header()
+	if err != nil {
+		return File{}, err
+	}
+	for _, name := range []string{"ENDSEC", "DATA"} {
+		if err := p.marker(name); err != nil {
+			return File{}, err
+		}
+	}
+
+	f := File{Header: h}
+	ids := make(map[uint64]struct{})
+	p.refs = make(map[uint64]int)
+	for p.next() == '#' {
+		if len(f.Entities) == p.limits.MaxEntities {
+			return File{}, fmt.Errorf("%w: %w", ErrReadLimit, p.fail("too many DATA entities"))
+		}
+		start := p.pos
+		e, err := p.entity()
+		if err != nil {
+			return File{}, err
+		}
+		if _, exists := ids[e.ID]; exists {
+			return File{}, p.errorAt(start, fmt.Sprintf("duplicate entity #%d", e.ID))
+		}
+		ids[e.ID] = struct{}{}
+		f.Entities = append(f.Entities, e)
+	}
+	for _, name := range []string{"ENDSEC", "END-ISO-10303-21"} {
+		if err := p.marker(name); err != nil {
+			return File{}, err
+		}
+	}
+	p.next()
+	if p.pos != len(p.src) || p.comment != 0 {
+		return File{}, p.fail("unexpected content after end of file")
+	}
+	firstMissing := len(p.src)
+	var missing uint64
+	for id, pos := range p.refs {
+		if _, exists := ids[id]; !exists && pos < firstMissing {
+			firstMissing, missing = pos, id
+		}
+	}
+	if missing != 0 {
+		return File{}, p.errorAt(firstMissing, fmt.Sprintf("reference #%d has no entity", missing))
+	}
+	return f, nil
+}
+
+func (p *reader) entity() (Entity, error) {
+	id, err := p.instanceID()
+	if err != nil {
+		return Entity{}, err
+	}
+	if err := p.expect('='); err != nil {
+		return Entity{}, err
+	}
+	e := Entity{ID: id}
+	if p.take('(') {
+		for {
+			record, err := p.record()
+			if err != nil {
+				return Entity{}, err
+			}
+			e.Components = append(e.Components, record)
+			if p.take(')') {
+				break
+			}
+		}
+	} else {
+		record, err := p.record()
+		if err != nil {
+			return Entity{}, err
+		}
+		e.Name, e.Parameters = record.Name, record.Parameters
+	}
+	return e, p.expect(';')
+}
+
+func (p *reader) instanceID() (uint64, error) {
+	start := p.pos
+	p.pos++ // The caller found '#'.
+	digits := p.pos
+	for p.pos < len(p.src) && isDigit(p.src[p.pos]) {
+		p.pos++
+	}
+	id, err := strconv.ParseUint(string(p.src[digits:p.pos]), 10, 64)
+	if err != nil || id == 0 {
+		return 0, p.errorAt(start, "expected a positive 64-bit instance ID")
+	}
+	return id, nil
+}
+
+func (p *reader) record() (Record, error) {
+	p.next()
+	name := p.keyword()
+	if !validKeyword(name, true) {
+		return Record{}, p.fail("expected a record name")
+	}
+	params, err := p.parameters(0)
+	return Record{Name: name, Parameters: params}, err
+}
+
+func (p *reader) parameters(depth int) (List, error) {
+	if err := p.expect('('); err != nil {
+		return nil, err
+	}
+	var values List
+	if p.take(')') {
+		return values, nil
+	}
+	for {
+		value, err := p.value(depth)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+		if p.take(')') {
+			return values, nil
+		}
+		if err := p.expect(','); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (p *reader) keyword() string {
+	start := p.pos
+	if p.pos < len(p.src) && p.src[p.pos] == '!' {
+		p.pos++
+	}
+	for p.pos < len(p.src) {
+		c := p.src[p.pos]
+		if !isLetter(c) && !isDigit(c) && c != '_' {
+			break
+		}
+		p.pos++
+	}
+	return strings.ToUpper(string(p.src[start:p.pos]))
+}
+
+func isLetter(c byte) bool { return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' }
+
+func isDigit(c byte) bool { return '0' <= c && c <= '9' }
+
+func (p *reader) value(depth int) (Value, error) {
+	c := p.next()
+	if depth > maxValueDepth {
+		return nil, fmt.Errorf("%w: %w", ErrReadLimit, p.fail(fmt.Sprintf("value nesting exceeds %d levels", maxValueDepth)))
+	}
+	if p.valueCount == p.limits.MaxValues {
+		return nil, fmt.Errorf("%w: %w", ErrReadLimit, p.fail("too many parameter values"))
+	}
+	p.valueCount++
+	start := p.pos
+	switch {
+	case c == '#':
+		id, err := p.instanceID()
+		if err == nil && p.refs != nil {
+			if _, exists := p.refs[id]; !exists {
+				p.refs[id] = start
+			}
+		}
+		return Reference(id), err
+	case c == '\'':
+		s, err := p.string()
+		return String(s), err
+	case c == '$':
+		p.pos++
+		return Null{}, nil
+	case c == '*':
+		p.pos++
+		return Omitted{}, nil
+	case c == '(':
+		return p.parameters(depth + 1)
+	case c == '.':
+		p.pos++
+		name := p.keyword()
+		if !validEnumeration(name) || p.pos == len(p.src) || p.src[p.pos] != '.' {
+			return nil, p.errorAt(start, "invalid enumeration")
+		}
+		p.pos++
+		return Enumeration(name), nil
+	case c == '"':
+		p.pos++
+		end := bytes.IndexByte(p.src[p.pos:], '"')
+		if end < 0 {
+			return nil, p.errorAt(start, "unterminated binary literal")
+		}
+		literal := string(p.src[p.pos : p.pos+end])
+		if !validBinary(literal) {
+			return nil, p.errorAt(start, "invalid binary literal")
+		}
+		p.pos += end + 1
+		return Binary(literal), nil
+	case isDigit(c) || c == '+' || c == '-':
+		return p.number()
+	case isLetter(c) || c == '!':
+		name := p.keyword()
+		if !validKeyword(name, true) {
+			return nil, p.errorAt(start, "invalid parameter type")
+		}
+		if err := p.expect('('); err != nil {
+			return nil, err
+		}
+		value, err := p.value(depth + 1)
+		if err != nil {
+			return nil, err
+		}
+		return Typed{Type: name, Value: value}, p.expect(')')
+	default:
+		return nil, p.fail("expected a parameter value")
+	}
+}
+
+func (p *reader) number() (Value, error) {
+	start := p.pos
+	if !p.signedDigits() {
+		return nil, p.errorAt(start, "expected number digits")
+	}
+	real := p.pos < len(p.src) && p.src[p.pos] == '.'
+	if real {
+		p.pos++
+		for p.pos < len(p.src) && isDigit(p.src[p.pos]) {
+			p.pos++
+		}
+	}
+	if p.pos < len(p.src) && (p.src[p.pos] == 'E' || p.src[p.pos] == 'e') {
+		real = true
+		p.pos++
+		if !p.signedDigits() {
+			return nil, p.fail("expected exponent digits")
+		}
+	}
+	token := string(p.src[start:p.pos])
+	if real {
+		if n, err := strconv.ParseFloat(token, 64); err == nil {
+			return Real(n), nil
+		}
+	} else if n, err := strconv.ParseInt(token, 10, 64); err == nil {
+		return Integer(n), nil
+	}
+	return nil, p.errorAt(start, "invalid or out-of-range number")
+}
+
+func (p *reader) signedDigits() bool {
+	if p.pos < len(p.src) && (p.src[p.pos] == '+' || p.src[p.pos] == '-') {
+		p.pos++
+	}
+	start := p.pos
+	for p.pos < len(p.src) && isDigit(p.src[p.pos]) {
+		p.pos++
+	}
+	return p.pos != start
+}

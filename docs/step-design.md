@@ -1,6 +1,6 @@
 # STEP file package
 
-`github.com/lestrrat-3d/step` defines and writes the common, single-data-section
+`github.com/lestrrat-3d/step` reads and writes the common, single-data-section
 ISO 10303-21 clear-text exchange file. The root package imports only the Go
 standard library and does not depend on a CAD engine.
 
@@ -17,8 +17,22 @@ reads the clock.
 invalid tokens, non-finite reals, duplicate entity IDs, and references to IDs
 absent from the file. It checks Part 21 syntax and the header's basic EXPRESS
 shape, but does not claim that entity names, attribute types, or relationships
-conform to a particular application protocol schema. `step` does not parse
-files, model geometry, or export CAD bodies.
+conform to a particular application protocol schema.
+
+`Read` consumes the complete exchange file and returns a `File`. It accepts
+implementation levels `1;1` and `2;1`, the three mandatory header records in
+order, and one unnamed DATA section. It interprets timestamps without a zone
+as UTC. It ignores physical line delimiters, including within tokens.
+It decodes doubled quotes and backslashes and the `\X\`, `\X2\`, and
+`\X4\` escapes. The legacy `\P\` and `\S\` directives return a parse error.
+Unknown entity names use the same `Entity` representation as known names.
+References may point forward or form cycles. Duplicate IDs and references
+to missing instances return a parse error.
+
+The reader preserves entity order, and `File.EntitiesByID` builds a lookup map.
+Reading a file emitted by `File.Write` within the reader's limits preserves
+its values. Rewriting a file normalizes its formatting, timestamps, and
+implementation level. See `ReadLimits` for the configurable input limits.
 
 `ap214` owns the `AUTOMOTIVE_DESIGN` schema identity and pure constructors
 for a focused set of AP214 records: product linkage, assembly structure with
