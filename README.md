@@ -11,7 +11,8 @@ constructors for `AUTOMOTIVE_DESIGN` records.
 - `step.ReadDataWithLimits` extracts the first unnamed DATA section.
   It accepts incomplete or missing headers, leaves reference resolution
   to the caller, and returns undecoded strings as `RawString`. Raw strings
-  count against the whole-input byte limit.
+  count against the whole-input byte limit. Integer literals outside signed
+  64-bit range are returned as `Real` if they round to finite float64 values.
 
 Both readers default to 64 MiB, 1 million DATA entities, and 4 million
 parameter values. Nested values can go 256 levels deep. Syntax errors report

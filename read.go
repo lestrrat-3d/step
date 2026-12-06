@@ -443,12 +443,17 @@ func (p *reader) number() (Value, error) {
 		}
 	}
 	token := string(p.src[start:p.pos])
+	if !real {
+		n, err := strconv.ParseInt(token, 10, 64)
+		if err == nil {
+			return Integer(n), nil
+		}
+		real = p.dataOnly && errors.Is(err, strconv.ErrRange)
+	}
 	if real {
 		if n, err := strconv.ParseFloat(token, 64); err == nil {
 			return Real(n), nil
 		}
-	} else if n, err := strconv.ParseInt(token, 10, 64); err == nil {
-		return Integer(n), nil
 	}
 	return nil, p.errorAt(start, "invalid or out-of-range number")
 }

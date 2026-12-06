@@ -73,6 +73,34 @@ func TestReadDataWithLimitsRefuses(t *testing.T) {
 	}
 }
 
+func TestReadDataWideIntegerLiterals(t *testing.T) {
+	t.Parallel()
+	src := string(marshal(t, sampleFile()))
+	for _, tc := range []struct {
+		token string
+		want  step.Real
+	}{
+		{"9223372036854775808", 9223372036854775808},
+		{"-9223372036854775809", -9223372036854775809},
+	} {
+		input := strings.Replace(src, "'origin'", tc.token, 1)
+		entities, err := step.ReadDataWithLimits(strings.NewReader(input), step.ReadLimits{})
+		if err != nil {
+			t.Fatalf("reading DATA with %s: %v", tc.token, err)
+		}
+		if got := entities[0].Parameters[0]; got != tc.want {
+			t.Fatalf("read %v (%T), want %v (step.Real)", got, got, tc.want)
+		}
+		if _, err := step.Read(strings.NewReader(input)); err == nil {
+			t.Fatalf("strict reader accepted %s", tc.token)
+		}
+	}
+	input := "DATA;#1=A(" + strings.Repeat("9", 309) + ");ENDSEC;"
+	if _, err := step.ReadDataWithLimits(strings.NewReader(input), step.ReadLimits{}); err == nil {
+		t.Fatal("DATA reader accepted an integer outside finite float64 range")
+	}
+}
+
 func TestReadDataRawStringUsesInputByteLimit(t *testing.T) {
 	t.Parallel()
 	raw := strings.Repeat("x", 33_000)
