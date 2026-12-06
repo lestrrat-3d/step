@@ -22,7 +22,8 @@ conform to a particular application protocol schema.
 `Read` consumes the complete exchange file and returns a `File`. It accepts
 implementation levels `1;1` and `2;1`, the three mandatory header records in
 order, and one unnamed DATA section. It interprets timestamps without a zone
-as UTC. It decodes doubled quotes and backslashes and the `\X\`, `\X2\`, and
+as UTC. It ignores physical line delimiters, including within tokens.
+It decodes doubled quotes and backslashes and the `\X\`, `\X2\`, and
 `\X4\` escapes. The legacy `\P\` and `\S\` directives return a parse error.
 Unknown entity names use the same `Entity` representation as known names.
 References may point forward or form cycles. Duplicate IDs and references

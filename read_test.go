@@ -72,6 +72,20 @@ func TestReadCommentsAndHeaderVariants(t *testing.T) {
 	}
 }
 
+func TestReadPhysicalLineDelimiters(t *testing.T) {
+	t.Parallel()
+	want := marshal(t, sampleFile())
+	fold := strings.NewReplacer("DATA;", "DA\r\nTA;", "POINT", "POI\nNT", "origin", "or\r\nig\nin",
+		".T.", ".T\n.", "0AF", "0A\r\nF", "1.E+20", "1.E\r+20")
+	f, err := step.Read(strings.NewReader(fold.Replace(string(want))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(marshal(t, f), want) {
+		t.Fatal("physical line delimiters changed the decoded values")
+	}
+}
+
 func TestReadMalformed(t *testing.T) {
 	t.Parallel()
 	src := string(marshal(t, sampleFile()))
@@ -96,7 +110,7 @@ func TestReadMalformed(t *testing.T) {
 		{"real overflow", "1.E+20", "1.E+999", 8, 23},
 		{"bad enumeration", ".T.", ".T_X.", 9, 24},
 		{"bad binary", `"0AF"`, `"4AF"`, 9, 28},
-		{"unescaped newline", "'origin'", "'origin", 8, 36},
+		{"unescaped tab after folds", "'origin'", "'or\r\nig\ni\tn'", 10, 2},
 		{"unterminated string", src, src[:strings.Index(src, "'origin'")] + "'origin", 8, 10},
 		{"bad escape", "origin", `\X2\D800\X0\`, 8, 11},
 		{"bad UTF-8", "origin", "\xff", 8, 10},

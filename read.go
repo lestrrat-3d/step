@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -71,7 +72,9 @@ func ReadWithLimits(r io.Reader, limits ReadLimits) (File, error) {
 	if int64(len(src)) > limits.MaxBytes {
 		return File{}, fmt.Errorf("%w: input exceeds %d bytes", ErrReadLimit, limits.MaxBytes)
 	}
-	p := reader{src: src, limits: limits}
+	// Part 21 ignores physical line delimiters even inside tokens.
+	logical := slices.DeleteFunc(bytes.Clone(src), func(c byte) bool { return c == '\r' || c == '\n' })
+	p := reader{src: logical, physical: src, limits: limits}
 	return p.file()
 }
 
@@ -87,6 +90,7 @@ func (f File) EntitiesByID() map[uint64]Entity {
 
 type reader struct {
 	src        []byte
+	physical   []byte
 	pos        int
 	comment    int // Offset plus one of an unterminated comment.
 	limits     ReadLimits
@@ -95,12 +99,22 @@ type reader struct {
 }
 
 func (p *reader) errorAt(pos int, message string) *ParseError {
-	prefix := p.src[:pos]
-	return &ParseError{
-		Line:    bytes.Count(prefix, []byte{'\n'}) + 1,
-		Column:  pos - bytes.LastIndexByte(prefix, '\n'),
-		Message: message,
+	line, column := 1, 1
+	for i, c := range p.physical {
+		if c == '\r' || c == '\n' {
+			if c == '\r' || i == 0 || p.physical[i-1] != '\r' {
+				line++
+			}
+			column = 1
+			continue
+		}
+		if pos == 0 {
+			break
+		}
+		pos--
+		column++
 	}
+	return &ParseError{Line: line, Column: column, Message: message}
 }
 
 func (p *reader) fail(message string) error {
@@ -113,7 +127,7 @@ func (p *reader) fail(message string) error {
 func (p *reader) next() byte {
 	for p.pos < len(p.src) {
 		switch p.src[p.pos] {
-		case ' ', '\t', '\n', '\r':
+		case ' ', '\t':
 			p.pos++
 		case '/':
 			rest := p.src[p.pos:]
