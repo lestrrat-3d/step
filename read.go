@@ -308,17 +308,28 @@ func (p *reader) parameters(depth int) (List, error) {
 	if err := p.expect('('); err != nil {
 		return nil, err
 	}
-	var values List
 	if p.take(')') {
-		return values, nil
+		return nil, nil
 	}
-	for {
+	var small [8]Value
+	var values List
+	for i := 0; ; i++ {
 		value, err := p.value(depth)
 		if err != nil {
 			return nil, err
 		}
-		values = append(values, value)
+		if i < len(small) {
+			small[i] = value
+		} else {
+			if i == len(small) {
+				values = append(make(List, 0, 2*len(small)), small[:]...)
+			}
+			values = append(values, value)
+		}
 		if p.take(')') {
+			if values == nil {
+				return slices.Clone(List(small[:i+1])), nil
+			}
 			return values, nil
 		}
 		if err := p.expect(','); err != nil {
