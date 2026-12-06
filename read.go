@@ -308,17 +308,28 @@ func (p *reader) parameters(depth int) (List, error) {
 	if err := p.expect('('); err != nil {
 		return nil, err
 	}
-	var values List
 	if p.take(')') {
-		return values, nil
+		return nil, nil
 	}
-	for {
+	var small [8]Value
+	var values List
+	for i := 0; ; i++ {
 		value, err := p.value(depth)
 		if err != nil {
 			return nil, err
 		}
-		values = append(values, value)
+		if i < len(small) {
+			small[i] = value
+		} else {
+			if i == len(small) {
+				values = append(make(List, 0, 2*len(small)), small[:]...)
+			}
+			values = append(values, value)
+		}
 		if p.take(')') {
+			if values == nil {
+				return slices.Clone(List(small[:i+1])), nil
+			}
 			return values, nil
 		}
 		if err := p.expect(','); err != nil {
@@ -443,12 +454,17 @@ func (p *reader) number() (Value, error) {
 		}
 	}
 	token := string(p.src[start:p.pos])
+	if !real {
+		n, err := strconv.ParseInt(token, 10, 64)
+		if err == nil {
+			return Integer(n), nil
+		}
+		real = p.dataOnly && errors.Is(err, strconv.ErrRange)
+	}
 	if real {
 		if n, err := strconv.ParseFloat(token, 64); err == nil {
 			return Real(n), nil
 		}
-	} else if n, err := strconv.ParseInt(token, 10, 64); err == nil {
-		return Integer(n), nil
 	}
 	return nil, p.errorAt(start, "invalid or out-of-range number")
 }

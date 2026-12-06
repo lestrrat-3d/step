@@ -11,7 +11,9 @@ import (
 // and after its ENDSEC. It checks record syntax and duplicate IDs. The caller
 // resolves references and interprets RawString values. Limits apply to the
 // entire input and to the entities and values in the selected section. Raw
-// strings count against the input byte limit. An error returns no records.
+// strings count against the input byte limit. Integer literals outside int64
+// range are returned as Real if they round to finite float64 values.
+// An error returns no records.
 func ReadDataWithLimits(r io.Reader, limits ReadLimits) ([]Entity, error) {
 	p, err := newReader(r, limits)
 	if err != nil {
