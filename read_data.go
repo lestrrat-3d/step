@@ -60,7 +60,7 @@ func (fileValues) Missing(omitted bool) Value {
 // whitespace between tokens and are retained inside raw strings.
 // It uses the historical Decad DATA grammar, including an uppercase ENDSEC
 // prefix, zero IDs and typed argument lists. General applications read
-// complete exchange structures with Decoder instead.
+// complete exchange structures with Read instead.
 func DecodeLegacyData[V, P any, B DataValues[V, P]](src []byte, limits ReadLimits, values B,
 	insert func(uint64, string, []V, []P) (bool, error),
 ) error {

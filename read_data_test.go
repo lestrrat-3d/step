@@ -216,6 +216,18 @@ func TestDecodeLegacyDataRejectsDuplicateIDs(t *testing.T) {
 	}
 }
 
+// retainingTestValues stores every aggregate input slice it receives, so a
+// test can check that the parser does not reuse those slices later.
+type retainingTestValues struct {
+	directTestValues
+	lists *[][]step.Value
+}
+
+func (v retainingTestValues) List(items []step.Value) step.Value {
+	*v.lists = append(*v.lists, items)
+	return step.NewList(items...)
+}
+
 func TestDecodeLegacyDataOwnsValues(t *testing.T) {
 	t.Parallel()
 	const repeat = 34
@@ -228,7 +240,9 @@ func TestDecodeLegacyDataOwnsValues(t *testing.T) {
 	}
 	var visits uint64
 	var saved []directTestPart
-	err := step.DecodeLegacyData[step.Value, directTestPart](data, step.ReadLimits{}, directTestValues{},
+	var lists [][]step.Value
+	values := retainingTestValues{lists: &lists}
+	err := step.DecodeLegacyData[step.Value, directTestPart](data, step.ReadLimits{}, values,
 		func(id uint64, name string, params []step.Value, parts []directTestPart) (bool, error) {
 			visits++
 			if id != visits {
@@ -253,6 +267,15 @@ func TestDecodeLegacyDataOwnsValues(t *testing.T) {
 		list, ok := value.(step.List)
 		if !ok || !slices.Equal(listItems(list), listItems(want[i])) {
 			t.Fatalf("retained list %d changed", i)
+		}
+	}
+	want = append(want, step.NewList(step.Integer(99)))
+	if len(lists) != len(want) {
+		t.Fatalf("got %d aggregate slices, want %d", len(lists), len(want))
+	}
+	for i, items := range lists {
+		if !slices.Equal(items, listItems(want[i])) {
+			t.Fatalf("retained aggregate slice %d changed", i)
 		}
 	}
 }
