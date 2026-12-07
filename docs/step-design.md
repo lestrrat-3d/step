@@ -41,6 +41,15 @@ limit covers the entire input, including raw strings. Entity and value limits
 apply to the selected section, and duplicate IDs and invalid record syntax
 remain errors.
 
+`BuildDataWithLimits` uses Decad's historical DATA grammar. It starts at
+the first literal `DATA;` and stops at an uppercase `ENDSEC` prefix.
+It keeps physical line breaks in quoted strings, accepts zero instance
+IDs and references, and reads typed arguments as lists. It accepts
+signed leading decimals such as `-.5`. The caller supplies value
+constructors and an insertion function that reports duplicate IDs.
+Constructor and insertion inputs can outlive the call. Keep the source
+bytes unchanged during parsing and discard the result if parsing fails.
+
 `ap214` owns the `AUTOMOTIVE_DESIGN` schema identity and pure constructors
 for a focused set of AP214 records: product linkage, assembly structure with
 placement transformations, 3D analytic geometry, advanced B-rep topology, the
