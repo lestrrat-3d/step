@@ -10,6 +10,11 @@ import (
 // Builder constructs a Document. It assigns entity IDs 1, 2, … in Add and
 // Reserve call order, so entity order equals ID order. Misuse of Define is
 // recorded and returned by Build. A Builder is not safe for concurrent use.
+//
+// Use the *Builder that NewBuilder returns for the whole construction, and do
+// not copy the Builder value. A copy shares the original's open reservations
+// but not its entities, so Define on the copy can panic with an index out of
+// range.
 type Builder struct {
 	header   Header
 	entities []Entity
