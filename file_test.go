@@ -26,7 +26,7 @@ func sampleFile() step.File {
 			Schemas:             []string{"EXAMPLE_SCHEMA"},
 		},
 		Entities: []step.Entity{
-			{ID: 2, Name: "POINT", Parameters: []step.Value{step.String("origin"), step.List{step.Real(0), step.Real(1e20), step.Real(-0.5)}}},
+			{ID: 2, Name: "POINT", Parameters: []step.Value{step.String("origin"), step.NewList(step.Real(0), step.Real(1e20), step.Real(-0.5))}},
 			{ID: 1, Name: "PAIR", Parameters: []step.Value{step.Reference(2), step.Typed{Type: "LENGTH", Value: step.Real(2.5)}, step.Enumeration("T"), step.Binary("0AF"), step.Null{}, step.Omitted{}, step.Integer(-7)}},
 		},
 	}

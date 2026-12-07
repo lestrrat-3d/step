@@ -12,6 +12,15 @@ import (
 
 type directTestValues struct{}
 
+// listItems returns the items of l, or nil when l is empty.
+func listItems(l step.List) []step.Value {
+	var items []step.Value
+	for _, v := range l.All() {
+		items = append(items, v)
+	}
+	return items
+}
+
 type directTestPart struct {
 	name   string
 	params []step.Value
@@ -22,7 +31,7 @@ func (directTestValues) Real(n float64) step.Value          { return step.Real(n
 func (directTestValues) Reference(id uint64) step.Value     { return step.Reference(id) }
 func (directTestValues) Enumeration(s string) step.Value    { return step.Enumeration(s) }
 func (directTestValues) Binary(s string) step.Value         { return step.Binary(s) }
-func (directTestValues) List(v []step.Value) step.Value     { return step.List(v) }
+func (directTestValues) List(v []step.Value) step.Value     { return step.NewList(v...) }
 func (directTestValues) String(s string, _ bool) step.Value { return step.String(s) }
 func (directTestValues) Missing(omitted bool) step.Value {
 	if omitted {
@@ -34,7 +43,7 @@ func (directTestValues) Typed(name string, v step.Value) step.Value {
 	return step.Typed{Type: name, Value: v}
 }
 func (directTestValues) TypedParameters(name string, params []step.Value) step.Value {
-	return step.Typed{Type: name, Value: step.List(params)}
+	return step.Typed{Type: name, Value: step.NewList(params...)}
 }
 func (directTestValues) Part(name string, params []step.Value) directTestPart {
 	return directTestPart{name, params}
@@ -131,10 +140,10 @@ func TestDecodeLegacyDataLegacyValues(t *testing.T) {
 				params[4] != step.Enumeration("") {
 				t.Fatal("legacy references, names or enumerations changed")
 			}
-			for i, want := range []step.List{nil, {step.Integer(1), step.Integer(2)}} {
+			for i, want := range []step.List{{}, step.NewList(step.Integer(1), step.Integer(2))} {
 				typed, ok := params[i+1].(step.Typed)
 				args, list := typed.Value.(step.List)
-				if !ok || typed.Type != "T" || !list || !slices.Equal(args, want) {
+				if !ok || typed.Type != "T" || !list || !slices.Equal(listItems(args), listItems(want)) {
 					t.Fatalf("typed argument list %d changed", i)
 				}
 			}
@@ -212,10 +221,10 @@ func TestDecodeLegacyDataOwnsValues(t *testing.T) {
 	const repeat = 34
 	data := []byte("DATA;#1=(X((-7),(1,2,3,4,5,6,7,8,9)" + strings.Repeat(",(42)", repeat) +
 		") LABEL('part'));#2=Y((99));ENDSEC;")
-	want := []step.List{{step.Integer(-7)}, {step.Integer(1), step.Integer(2), step.Integer(3),
-		step.Integer(4), step.Integer(5), step.Integer(6), step.Integer(7), step.Integer(8), step.Integer(9)}}
+	want := []step.List{step.NewList(step.Integer(-7)), step.NewList(step.Integer(1), step.Integer(2), step.Integer(3),
+		step.Integer(4), step.Integer(5), step.Integer(6), step.Integer(7), step.Integer(8), step.Integer(9))}
 	for range repeat {
-		want = append(want, step.List{step.Integer(42)})
+		want = append(want, step.NewList(step.Integer(42)))
 	}
 	var visits uint64
 	var saved []directTestPart
@@ -227,7 +236,7 @@ func TestDecodeLegacyDataOwnsValues(t *testing.T) {
 			}
 			if visits == 1 {
 				saved = parts
-			} else if name != "Y" || len(params) != 1 || params[0].(step.List)[0] != step.Integer(99) {
+			} else if name != "Y" || len(params) != 1 || params[0].(step.List).At(0) != step.Integer(99) {
 				t.Fatal("second entity changed")
 			}
 			return false, nil
@@ -242,7 +251,7 @@ func TestDecodeLegacyDataOwnsValues(t *testing.T) {
 	}
 	for i, value := range saved[0].params {
 		list, ok := value.(step.List)
-		if !ok || !slices.Equal(list, want[i]) {
+		if !ok || !slices.Equal(listItems(list), listItems(want[i])) {
 			t.Fatalf("retained list %d changed", i)
 		}
 	}

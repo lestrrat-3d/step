@@ -13,13 +13,7 @@ func NewFile(header step.Header, entities ...step.Entity) step.File {
 	return step.File{Header: header, Entities: append([]step.Entity(nil), entities...)}
 }
 
-func refs(ids []step.Reference) step.List {
-	values := make(step.List, len(ids))
-	for i, id := range ids {
-		values[i] = id
-	}
-	return values
-}
+func refs(ids []step.Reference) step.List { return step.NewList(ids...) }
 
 func logical(value bool) step.Enumeration {
 	if value {

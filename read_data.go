@@ -33,12 +33,12 @@ func (fileValues) Integer(n int64) Value      { return Integer(n) }
 func (fileValues) Real(n float64) Value       { return Real(n) }
 func (fileValues) Enumeration(s string) Value { return Enumeration(s) }
 func (fileValues) Binary(s string) Value      { return Binary(s) }
-func (fileValues) List(list []Value) Value    { return List(list) }
+func (fileValues) List(list []Value) Value    { return List{items: list} }
 func (fileValues) Typed(name string, v Value) Value {
 	return Typed{Type: name, Value: v}
 }
 func (fileValues) TypedParameters(name string, params []Value) Value {
-	return Typed{Type: name, Value: List(params)}
+	return Typed{Type: name, Value: List{items: params}}
 }
 func (fileValues) Part(name string, list []Value) Record {
 	return Record{Name: name, Parameters: list}

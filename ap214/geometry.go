@@ -6,14 +6,14 @@ import "github.com/lestrrat-3d/step"
 // unit. AP214 allows other coordinate dimensions; this constructor is 3D.
 func CartesianPoint(id uint64, name string, xyz [3]step.Real) step.Entity {
 	return step.Entity{ID: id, Name: "CARTESIAN_POINT", Parameters: []step.Value{
-		step.String(name), step.List{xyz[0], xyz[1], xyz[2]},
+		step.String(name), step.NewList(xyz[0], xyz[1], xyz[2]),
 	}}
 }
 
 // Direction describes direction ratios. The ratios must not all be zero.
 func Direction(id uint64, name string, ratios [3]step.Real) step.Entity {
 	return step.Entity{ID: id, Name: "DIRECTION", Parameters: []step.Value{
-		step.String(name), step.List{ratios[0], ratios[1], ratios[2]},
+		step.String(name), step.NewList(ratios[0], ratios[1], ratios[2]),
 	}}
 }
 
