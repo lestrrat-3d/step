@@ -18,5 +18,6 @@ Both readers default to 64 MiB, 1 million DATA entities, and 4 million
 parameter values. Nested values can go 256 levels deep. Syntax errors report
 a line and byte column.
 
-See the executable examples in `examples/` and the supported Part 21 syntax
-in `docs/step-design.md`.
+See the [reader example](examples/step_read_example_test.go) for writing and
+reading a Cartesian point, the other executable examples in `examples/`, and
+the supported Part 21 syntax in `docs/step-design.md`.
