@@ -10,17 +10,18 @@ import (
 
 func (p *reader) header() (Header, error) {
 	var h Header
+	parser := dataParser[Value, Record, fileValues]{reader: p}
 	for _, name := range []string{"FILE_DESCRIPTION", "FILE_NAME", "FILE_SCHEMA"} {
 		p.next()
 		at := p.pos
-		rec, err := p.record()
+		recordName, parameters, err := parser.record()
 		if err != nil {
 			return Header{}, err
 		}
-		if rec.Name != name {
+		if recordName != name {
 			return Header{}, p.errorAt(at, "expected "+name)
 		}
-		if !readHeaderRecord(&h, rec) {
+		if !readHeaderRecord(&h, Record{Name: recordName, Parameters: parameters}) {
 			return Header{}, p.errorAt(at, "invalid "+name+" parameters")
 		}
 		if err := p.expect(';'); err != nil {
