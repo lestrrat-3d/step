@@ -15,6 +15,7 @@ import (
 // supply a timestamp; no field is silently filled from the current clock.
 type Header struct {
 	Description         []string
+	ImplementationLevel string // "1;1" or "2;1"; empty writes "2;1"
 	Name                string
 	Timestamp           time.Time
 	Authors             []string
@@ -25,68 +26,52 @@ type Header struct {
 	Schemas             []string
 }
 
-// Record is one named component of a complex entity instance.
-type Record struct {
-	Name       string
-	Parameters []Value
-}
-
-// Entity is an instance in the file's unnamed DATA section. A simple instance
-// uses Name and Parameters. A complex instance uses Components instead. ID must
-// be positive and unique; forward references are allowed.
-type Entity struct {
-	ID         uint64
-	Name       string
-	Parameters []Value
-	Components []Record
-}
-
-// File is a single-data-section ISO 10303-21 exchange file. Entity order is
-// retained. The caller must not mutate it while Write or Marshal is running.
-type File struct {
-	Header   Header
-	Entities []Entity
-}
-
-// Write validates and writes the complete file. Validation errors leave w
-// untouched. I/O errors may leave a partial file and are returned as errors.
-func (f File) Write(w io.Writer) error {
+// Write writes the document in Part 21 syntax. It returns an error for the
+// zero Document and for I/O errors, which may leave partial output.
+func (d Document) Write(w io.Writer) error {
 	if w == nil {
 		return fmt.Errorf("step: nil writer")
 	}
-	if err := f.validate(); err != nil {
-		return fmt.Errorf("step: %w", err)
+	if d.d == nil {
+		return fmt.Errorf("step: zero Document")
+	}
+	h := d.d.header
+	level := h.ImplementationLevel
+	if level == "" {
+		level = "2;1"
 	}
 	bw := bufio.NewWriter(w)
 	e := emitter{w: bw}
 	e.line("ISO-10303-21;\nHEADER;\n")
 	e.line("FILE_DESCRIPTION(")
-	e.stringList(f.Header.Description)
-	e.line(",'2;1');\nFILE_NAME(")
-	e.string(f.Header.Name)
+	e.stringList(h.Description)
 	e.line(",")
-	e.string(f.Header.Timestamp.UTC().Format(time.RFC3339Nano))
+	e.string(level)
+	e.line(");\nFILE_NAME(")
+	e.string(h.Name)
 	e.line(",")
-	e.stringList(f.Header.Authors)
+	e.string(h.Timestamp.UTC().Format(time.RFC3339Nano))
 	e.line(",")
-	e.stringList(f.Header.Organizations)
-	for _, s := range []string{f.Header.PreprocessorVersion, f.Header.OriginatingSystem, f.Header.Authorization} {
+	e.stringList(h.Authors)
+	e.line(",")
+	e.stringList(h.Organizations)
+	for _, s := range []string{h.PreprocessorVersion, h.OriginatingSystem, h.Authorization} {
 		e.line(",")
 		e.string(s)
 	}
 	e.line(");\nFILE_SCHEMA(")
-	e.stringList(f.Header.Schemas)
+	e.stringList(h.Schemas)
 	e.line(");\nENDSEC;\nDATA;\n")
-	for _, entity := range f.Entities {
+	for _, entity := range d.d.entities {
 		e.line("#")
-		e.line(strconv.FormatUint(entity.ID, 10))
+		e.line(strconv.FormatUint(entity.id, 10))
 		e.line("=")
-		if len(entity.Components) == 0 {
-			e.record(Record{Name: entity.Name, Parameters: entity.Parameters})
+		if len(entity.components) == 0 {
+			e.record(entity.name, entity.params)
 		} else {
 			e.line("(")
-			for _, component := range entity.Components {
-				e.record(component)
+			for _, component := range entity.components {
+				e.record(component.name, component.params)
 			}
 			e.line(")")
 		}
@@ -102,19 +87,21 @@ func (f File) Write(w io.Writer) error {
 	return nil
 }
 
-// Marshal returns the complete Part 21 file as bytes.
-func (f File) Marshal() ([]byte, error) {
+// Marshal returns the document in Part 21 syntax as bytes.
+func (d Document) Marshal() ([]byte, error) {
 	var b bytes.Buffer
-	if err := f.Write(&b); err != nil {
+	if err := d.Write(&b); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
 }
 
-func (f File) validate() error {
-	h := f.Header
+func validateHeader(h Header) error {
 	if len(h.Description) == 0 || len(h.Authors) == 0 || len(h.Organizations) == 0 {
 		return fmt.Errorf("description, authors, and organizations each require at least one entry")
+	}
+	if h.ImplementationLevel != "" && h.ImplementationLevel != "1;1" && h.ImplementationLevel != "2;1" {
+		return fmt.Errorf("implementation level %q is not \"1;1\" or \"2;1\"", h.ImplementationLevel)
 	}
 	if len(h.Schemas) != 1 {
 		return fmt.Errorf("the unnamed data section requires exactly one schema")
@@ -162,41 +149,38 @@ func (f File) validate() error {
 	if err := validateHeaderString(h.Schemas[0], 1024); err != nil {
 		return fmt.Errorf("schema: %w", err)
 	}
-	ids := make(map[uint64]struct{}, len(f.Entities))
-	for i, entity := range f.Entities {
-		if entity.ID == 0 {
-			return fmt.Errorf("entity %d: ID must be positive", i)
-		}
-		if _, exists := ids[entity.ID]; exists {
-			return fmt.Errorf("entity %d: duplicate ID #%d", i, entity.ID)
-		}
-		ids[entity.ID] = struct{}{}
-		if len(entity.Components) == 0 {
-			if !validKeyword(entity.Name, true) {
-				return fmt.Errorf("entity #%d: invalid name %q", entity.ID, entity.Name)
+	return nil
+}
+
+// validateEntities checks built entities whose IDs are 1..len(entities).
+func validateEntities(entities []Entity) error {
+	maxRef := uint64(len(entities))
+	for _, entity := range entities {
+		if len(entity.components) == 0 {
+			if !validKeyword(entity.name, true) {
+				return fmt.Errorf("entity #%d: invalid name %q", entity.id, entity.name)
+			}
+			if err := validateParameters(entity.params, maxRef); err != nil {
+				return fmt.Errorf("entity #%d %s %w", entity.id, entity.name, err)
 			}
 			continue
 		}
-		if entity.Name != "" || len(entity.Parameters) != 0 {
-			return fmt.Errorf("entity #%d: complex instance cannot also have a simple record", entity.ID)
-		}
-		for j, component := range entity.Components {
-			if !validKeyword(component.Name, true) {
-				return fmt.Errorf("entity #%d component %d: invalid name %q", entity.ID, j, component.Name)
+		for j, component := range entity.components {
+			if !validKeyword(component.name, true) {
+				return fmt.Errorf("entity #%d component %d: invalid name %q", entity.id, j, component.name)
+			}
+			if err := validateParameters(component.params, maxRef); err != nil {
+				return fmt.Errorf("entity #%d %s %w", entity.id, component.name, err)
 			}
 		}
 	}
-	for _, entity := range f.Entities {
-		records := entity.Components
-		if len(records) == 0 {
-			records = []Record{{Name: entity.Name, Parameters: entity.Parameters}}
-		}
-		for _, record := range records {
-			for i, value := range record.Parameters {
-				if err := validateValue(value, ids, 0); err != nil {
-					return fmt.Errorf("entity #%d %s parameter %d: %w", entity.ID, record.Name, i, err)
-				}
-			}
+	return nil
+}
+
+func validateParameters(params List, maxRef uint64) error {
+	for i, value := range params.items {
+		if err := validateValue(value, maxRef, 0); err != nil {
+			return fmt.Errorf("parameter %d: %w", i, err)
 		}
 	}
 	return nil
@@ -249,7 +233,7 @@ func (e *emitter) line(s string) {
 }
 
 func (e *emitter) string(s string) {
-	quoted, _ := quoteString(s) // File.validate checked every string.
+	quoted, _ := quoteString(s) // Build and Decode guarantee every string fits.
 	e.line(quoted)
 }
 
@@ -264,10 +248,10 @@ func (e *emitter) stringList(values []string) {
 	e.line(")")
 }
 
-func (e *emitter) record(record Record) {
-	e.line(record.Name)
+func (e *emitter) record(name string, params List) {
+	e.line(name)
 	e.line("(")
-	for i, value := range record.Parameters {
+	for i, value := range params.items {
 		if i > 0 {
 			e.line(",")
 		}

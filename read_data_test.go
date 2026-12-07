@@ -53,7 +53,7 @@ func (directTestValues) Part(name string, params []step.Value) directTestPart {
 // so the strict reader can check the same section as DecodeLegacyData.
 func strictData(t *testing.T, data string) string {
 	t.Helper()
-	src := string(marshal(t, sampleFile()))
+	src := sampleText
 	return src[:strings.Index(src, "DATA;\n")] + data + "END-ISO-10303-21;\n"
 }
 
@@ -85,7 +85,7 @@ func TestDecodeLegacyDataStartMarker(t *testing.T) {
 			if !tc.checkStrict {
 				return
 			}
-			_, err = step.Read(strings.NewReader(strictData(t, tc.src)))
+			_, err = decode(strictData(t, tc.src))
 			if (err == nil) != tc.strict {
 				t.Fatalf("strict reader returned %v, want success %t", err, tc.strict)
 			}
@@ -115,7 +115,7 @@ func TestDecodeLegacyDataEndMarker(t *testing.T) {
 		if (err == nil) != tc.built {
 			t.Fatalf("builder terminator %q: got %v, want success %t", tc.end, err, tc.built)
 		}
-		_, err = step.Read(strings.NewReader(strictData(t, src)))
+		_, err = decode(strictData(t, src))
 		if (err == nil) != tc.strict {
 			t.Fatalf("strict reader terminator %q: got %v, want success %t", tc.end, err, tc.strict)
 		}
@@ -188,7 +188,7 @@ func TestDecodeLegacyDataSignedLeadingDecimals(t *testing.T) {
 		if err != nil || !seen {
 			t.Fatalf("builder did not visit %s: %v", tc.token, err)
 		}
-		if _, err := step.Read(strings.NewReader(strictData(t, src))); err == nil {
+		if _, err := decode(strictData(t, src)); err == nil {
 			t.Fatalf("strict reader accepted %s", tc.token)
 		}
 	}
@@ -296,7 +296,7 @@ func decodeLegacyFirst(src string, limits step.ReadLimits) ([]step.Value, error)
 
 func TestDecodeLegacyDataWideIntegerLiterals(t *testing.T) {
 	t.Parallel()
-	src := string(marshal(t, sampleFile()))
+	src := sampleText
 	for _, tc := range []struct {
 		token string
 		want  step.Real
@@ -312,7 +312,7 @@ func TestDecodeLegacyDataWideIntegerLiterals(t *testing.T) {
 			t.Fatalf("decoded %v (%T), want %v (step.Real)", got, got, tc.want)
 		}
 		input := strings.Replace(src, "'origin'", tc.token, 1)
-		if _, err := step.Read(strings.NewReader(input)); err == nil {
+		if _, err := decode(input); err == nil {
 			t.Fatalf("strict reader accepted %s", tc.token)
 		}
 	}
@@ -337,8 +337,8 @@ func TestDecodeLegacyDataStringUsesInputByteLimit(t *testing.T) {
 	if !errors.Is(err, step.ErrReadLimit) {
 		t.Fatalf("expected the input byte limit, got %v", err)
 	}
-	strict := strings.Replace(string(marshal(t, sampleFile())), "'origin'", "'"+raw+"'", 1)
-	_, err = step.Read(strings.NewReader(strict))
+	strict := strings.Replace(sampleText, "'origin'", "'"+raw+"'", 1)
+	_, err = decode(strict)
 	if err == nil || !strings.Contains(err.Error(), "encoded string exceeds") {
 		t.Fatalf("expected the strict string length error, got %v", err)
 	}

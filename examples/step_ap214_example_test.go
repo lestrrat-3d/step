@@ -16,14 +16,19 @@ func Example_step_ap214() {
 		Authors:       []string{"Example"},
 		Organizations: []string{"Example"},
 	}
-	f := ap214.NewFile(header,
-		ap214.CartesianPoint(1, "origin", [3]step.Real{0, 0, 0}),
-		ap214.Direction(2, "z", [3]step.Real{0, 0, 1}),
-		ap214.Direction(3, "x", [3]step.Real{1, 0, 0}),
-		ap214.Axis2Placement3D(4, "frame", 1, 2, 3),
-		ap214.Plane(5, "plane", 4),
-	)
-	data, err := f.Marshal()
+	// Add assigns IDs in call order and returns a reference to each record.
+	b := ap214.NewBuilder(header)
+	origin := b.Add(ap214.CartesianPoint("origin", [3]step.Real{0, 0, 0}))
+	z := b.Add(ap214.Direction("z", [3]step.Real{0, 0, 1}))
+	x := b.Add(ap214.Direction("x", [3]step.Real{1, 0, 0}))
+	frame := b.Add(ap214.Axis2Placement3D("frame", origin, z, x))
+	b.Add(ap214.Plane("plane", frame))
+	doc, err := b.Build()
+	if err != nil {
+		fmt.Printf("failed to build AP214: %s\n", err)
+		return
+	}
+	data, err := doc.Marshal()
 	if err != nil {
 		fmt.Printf("failed to write AP214: %s\n", err)
 		return

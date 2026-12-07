@@ -40,22 +40,6 @@ func (e *ParseError) Error() string {
 	return fmt.Sprintf("step: line %d, column %d: %s", e.Line, e.Column, e.Message)
 }
 
-// Read reads one Part 21 exchange file using the default limits.
-func Read(r io.Reader) (File, error) {
-	return ReadWithLimits(r, ReadLimits{})
-}
-
-// ReadWithLimits reads one Part 21 file with the given limits. The file must
-// have the three standard header records and one unnamed DATA section.
-// ReadWithLimits returns a zero File on error.
-func ReadWithLimits(r io.Reader, limits ReadLimits) (File, error) {
-	p, err := newReader(r, limits)
-	if err != nil {
-		return File{}, err
-	}
-	return p.file()
-}
-
 func newReader(r io.Reader, limits ReadLimits) (*reader, error) {
 	if r == nil {
 		return nil, errors.New("step: nil reader")
@@ -100,16 +84,6 @@ func readerForBytes(src []byte, limits ReadLimits, keepLineEndings bool) (*reade
 	return &reader{src: logical, physical: src, limits: limits, keepLineEndings: keepLineEndings}, nil
 }
 
-// EntitiesByID returns a new map of the file's entities keyed by instance ID.
-// Entity values share their parameter and component slices with the file.
-func (f File) EntitiesByID() map[uint64]Entity {
-	index := make(map[uint64]Entity, len(f.Entities))
-	for _, e := range f.Entities {
-		index[e.ID] = e
-	}
-	return index
-}
-
 type reader struct {
 	src             []byte
 	physical        []byte
@@ -118,7 +92,8 @@ type reader struct {
 	limits          ReadLimits
 	valueCount      int
 	refs            map[uint64]int // First source offset of each reference.
-	ids             map[uint64]struct{}
+	index           map[uint64]int // Position of each entity.
+	allowUnresolved bool
 	dataOnly        bool
 	keepLineEndings bool
 	legacyData      bool
@@ -205,57 +180,59 @@ func (p *reader) marker(name string) error {
 	return p.expect(';')
 }
 
-func (p *reader) file() (File, error) {
+func (p *reader) document() (Document, error) {
 	for _, name := range []string{"ISO-10303-21", "HEADER"} {
 		if err := p.marker(name); err != nil {
-			return File{}, err
+			return Document{}, err
 		}
 	}
 	h, err := p.header()
 	if err != nil {
-		return File{}, err
+		return Document{}, err
 	}
 	for _, name := range []string{"ENDSEC", "DATA"} {
 		if err := p.marker(name); err != nil {
-			return File{}, err
+			return Document{}, err
 		}
 	}
 
-	p.refs = make(map[uint64]int)
+	if !p.allowUnresolved {
+		p.refs = make(map[uint64]int)
+	}
 	entities, err := p.data()
 	if err != nil {
-		return File{}, err
+		return Document{}, err
 	}
 	if err := p.marker("END-ISO-10303-21"); err != nil {
-		return File{}, err
+		return Document{}, err
 	}
 	p.next()
 	if p.pos != len(p.src) || p.comment != 0 {
-		return File{}, p.fail("unexpected content after end of file")
+		return Document{}, p.fail("unexpected content after end of file")
 	}
 	firstMissing := len(p.src)
 	var missing uint64
 	for id, pos := range p.refs {
-		if _, exists := p.ids[id]; !exists && pos < firstMissing {
+		if _, exists := p.index[id]; !exists && pos < firstMissing {
 			firstMissing, missing = pos, id
 		}
 	}
 	if missing != 0 {
-		return File{}, p.errorAt(firstMissing, fmt.Sprintf("reference #%d has no entity", missing))
+		return Document{}, p.errorAt(firstMissing, fmt.Sprintf("reference #%d has no entity", missing))
 	}
-	return File{Header: h, Entities: entities}, nil
+	return Document{&document{header: h, entities: entities, index: p.index}}, nil
 }
 
 func (p *reader) data() ([]Entity, error) {
 	var entities []Entity
-	p.ids = make(map[uint64]struct{})
+	p.index = make(map[uint64]int)
 	parser := dataParser[Value, Record, fileValues]{reader: p}
 	err := parser.data(func(id uint64, name string, params []Value, parts []Record) (bool, error) {
-		if _, exists := p.ids[id]; exists {
+		if _, exists := p.index[id]; exists {
 			return true, nil
 		}
-		p.ids[id] = struct{}{}
-		entities = append(entities, Entity{ID: id, Name: name, Parameters: params, Components: parts})
+		p.index[id] = len(entities)
+		entities = append(entities, Entity{id: id, name: name, params: List{items: params}, components: parts})
 		return false, nil
 	})
 	if err != nil {
