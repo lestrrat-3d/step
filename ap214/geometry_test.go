@@ -1,41 +1,33 @@
 package ap214_test
 
 import (
-	"bytes"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/lestrrat-3d/step"
 	"github.com/lestrrat-3d/step/ap214"
-	"github.com/stretchr/testify/require"
 )
 
 func TestCurvedGeometryRecords(t *testing.T) {
 	t.Parallel()
-	f := ap214.NewFile(
-		step.Header{
-			Description:   []string{"curved geometry"},
-			Name:          "curved.step",
-			Timestamp:     time.Date(2026, 10, 9, 0, 0, 0, 0, time.UTC),
-			Authors:       []string{"Example"},
-			Organizations: []string{"Example"},
-		},
-		ap214.CartesianPoint(5, "origin", [3]step.Real{0, 0, 0}),
-		ap214.Direction(6, "z", [3]step.Real{0, 0, 1}),
-		ap214.Direction(7, "x", [3]step.Real{1, 0, 0}),
-		ap214.Axis2Placement3D(8, "frame", 5, 6, 7),
-		ap214.ToroidalSurface(1, "torus", 8, 4, 1),
-		ap214.SphericalSurface(2, "sphere", 8, 2.5),
-		ap214.Ellipse(3, "ellipse", 8, step.Real(2*math.Sqrt2), 2),
-	)
-	encoded, err := f.Marshal()
-	require.NoError(t, err)
-	for _, line := range []string{
-		"#1=TOROIDAL_SURFACE('torus',#8,4.,1.);",
-		"#2=SPHERICAL_SURFACE('sphere',#8,2.5);",
-		"#3=ELLIPSE('ellipse',#8,2.8284271247461903,2.);",
-	} {
-		require.Truef(t, bytes.Contains(encoded, []byte(line+"\n")), "missing record %s", line)
-	}
+	b := ap214.NewBuilder(step.Header{
+		Description:   []string{"curved geometry"},
+		Name:          "curved.step",
+		Timestamp:     time.Date(2026, 10, 9, 0, 0, 0, 0, time.UTC),
+		Authors:       []string{"Example"},
+		Organizations: []string{"Example"},
+	})
+	origin := b.Add(ap214.CartesianPoint("origin", [3]step.Real{0, 0, 0}))
+	z := b.Add(ap214.Direction("z", [3]step.Real{0, 0, 1}))
+	x := b.Add(ap214.Direction("x", [3]step.Real{1, 0, 0}))
+	frame := b.Add(ap214.Axis2Placement3D("frame", origin, z, x))
+	b.Add(ap214.ToroidalSurface("torus", frame, 4, 1))
+	b.Add(ap214.SphericalSurface("sphere", frame, 2.5))
+	b.Add(ap214.Ellipse("ellipse", frame, step.Real(2*math.Sqrt2), 2))
+	requireLines(t, build(t, b), []string{
+		"#5=TOROIDAL_SURFACE('torus',#4,4.,1.);",
+		"#6=SPHERICAL_SURFACE('sphere',#4,2.5);",
+		"#7=ELLIPSE('ellipse',#4,2.8284271247461903,2.);",
+	})
 }

@@ -20,9 +20,16 @@ func testHeader() step.Header {
 	}
 }
 
-func requireLines(t *testing.T, f step.File, lines []string) {
+func build(t *testing.T, b *step.Builder) step.Document {
 	t.Helper()
-	encoded, err := f.Marshal()
+	doc, err := b.Build()
+	require.NoError(t, err)
+	return doc
+}
+
+func requireLines(t *testing.T, doc step.Document, lines []string) {
+	t.Helper()
+	encoded, err := doc.Marshal()
 	require.NoError(t, err)
 	for _, line := range lines {
 		require.Truef(t, bytes.Contains(encoded, []byte(line+"\n")), "missing record %s", line)
@@ -31,73 +38,69 @@ func requireLines(t *testing.T, f step.File, lines []string) {
 
 func TestAssemblyRecords(t *testing.T) {
 	t.Parallel()
-	f := ap214.NewFile(testHeader(),
-		ap214.Millimetre(1),
-		ap214.Radian(2),
-		ap214.Steradian(3),
-		ap214.GeometricRepresentationContext(4, "3D", "model", 1, 2, 3),
-		ap214.CartesianPoint(5, "", [3]step.Real{0, 0, 0}),
-		ap214.Direction(6, "", [3]step.Real{0, 0, 1}),
-		ap214.Direction(7, "", [3]step.Real{1, 0, 0}),
-		ap214.Axis2Placement3D(8, "", 5, 6, 7),
-		ap214.Axis2Placement3D(9, "", 5, 6, 7),
-		ap214.ApplicationContext(10, "automotive design"),
-		ap214.ProductDefinitionContext(11, "part definition", 10, "design"),
-		ap214.ProductDefinition(12, "design", "", 100, 11),
-		ap214.ProductDefinition(13, "design", "", 100, 11),
-		ap214.AdvancedBrepShapeRepresentation(14, "child", 4, 8),
-		ap214.ShapeRepresentation(15, "assembly", 4, 8, 9),
-		ap214.NextAssemblyUsageOccurrence(16, "NAUO1", "left", "", 12, 13),
-		ap214.ProductDefinitionShape(17, "placement", "", 16),
-		ap214.ItemDefinedTransformation(18, "", "", 8, 9),
-		ap214.ShapeRepresentationRelationshipWithTransformation(19, "", "", 14, 15, 18),
-		ap214.ContextDependentShapeRepresentation(20, 19, 17),
-		ap214.ProductDefinitionFormation(100, "1", "", 101),
-		ap214.Product(101, "p", "p", ""),
-	)
-	requireLines(t, f, []string{
-		"#15=SHAPE_REPRESENTATION('assembly',(#8,#9),#4);",
-		"#16=NEXT_ASSEMBLY_USAGE_OCCURRENCE('NAUO1','left','',#12,#13,$);",
-		"#18=ITEM_DEFINED_TRANSFORMATION('','',#8,#9);",
-		"#19=(REPRESENTATION_RELATIONSHIP('','',#14,#15)" +
-			"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#18)SHAPE_REPRESENTATION_RELATIONSHIP());",
-		"#20=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#19,#17);",
+	b := ap214.NewBuilder(testHeader())
+	mm := b.Add(ap214.Millimetre())
+	rad := b.Add(ap214.Radian())
+	sr := b.Add(ap214.Steradian())
+	context := b.Add(ap214.GeometricRepresentationContext("3D", "model", mm, rad, sr))
+	origin := b.Add(ap214.CartesianPoint("", [3]step.Real{0, 0, 0}))
+	z := b.Add(ap214.Direction("", [3]step.Real{0, 0, 1}))
+	x := b.Add(ap214.Direction("", [3]step.Real{1, 0, 0}))
+	child := b.Add(ap214.Axis2Placement3D("", origin, z, x))
+	parent := b.Add(ap214.Axis2Placement3D("", origin, z, x))
+	app := b.Add(ap214.ApplicationContext("automotive design"))
+	defContext := b.Add(ap214.ProductDefinitionContext("part definition", app, "design"))
+	product := b.Add(ap214.Product("p", "p", ""))
+	formation := b.Add(ap214.ProductDefinitionFormation("1", "", product))
+	relating := b.Add(ap214.ProductDefinition("design", "", formation, defContext))
+	related := b.Add(ap214.ProductDefinition("design", "", formation, defContext))
+	childRep := b.Add(ap214.AdvancedBrepShapeRepresentation("child", context, child))
+	assemblyRep := b.Add(ap214.ShapeRepresentation("assembly", context, child, parent))
+	nauo := b.Add(ap214.NextAssemblyUsageOccurrence("NAUO1", "left", "", relating, related))
+	shape := b.Add(ap214.ProductDefinitionShape("placement", "", nauo))
+	transform := b.Add(ap214.ItemDefinedTransformation("", "", child, parent))
+	relationship := b.Add(ap214.ShapeRepresentationRelationshipWithTransformation("", "", childRep, assemblyRep, transform))
+	b.Add(ap214.ContextDependentShapeRepresentation(relationship, shape))
+	requireLines(t, build(t, b), []string{
+		"#17=SHAPE_REPRESENTATION('assembly',(#8,#9),#4);",
+		"#18=NEXT_ASSEMBLY_USAGE_OCCURRENCE('NAUO1','left','',#14,#15,$);",
+		"#20=ITEM_DEFINED_TRANSFORMATION('','',#8,#9);",
+		"#21=(REPRESENTATION_RELATIONSHIP('','',#16,#17)" +
+			"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#20)SHAPE_REPRESENTATION_RELATIONSHIP());",
+		"#22=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#21,#19);",
 	})
-	require.NoError(t, f.Write(&bytes.Buffer{}))
 }
 
 func TestAssemblyReferenceIntegrity(t *testing.T) {
 	t.Parallel()
-	f := ap214.NewFile(testHeader(),
-		ap214.ItemDefinedTransformation(1, "", "", 8, 9),
-		ap214.ShapeRepresentationRelationshipWithTransformation(2, "", "", 3, 4, 1),
-	)
-	var out bytes.Buffer
-	require.Error(t, f.Write(&out))
-	require.Zero(t, out.Len())
+	b := ap214.NewBuilder(testHeader())
+	transform := b.Add(ap214.ItemDefinedTransformation("", "", 8, 9))
+	b.Add(ap214.ShapeRepresentationRelationshipWithTransformation("", "", 3, 4, transform))
+	doc, err := b.Build()
+	require.Error(t, err)
+	require.Zero(t, doc.Len())
 }
 
 func TestPresentationRecords(t *testing.T) {
 	t.Parallel()
-	f := ap214.NewFile(testHeader(),
-		ap214.ColourRGB(1, "", 1, 0.5, 0),
-		ap214.FillAreaStyleColour(2, "", 1),
-		ap214.FillAreaStyle(3, "", 2),
-		ap214.SurfaceStyleFillArea(4, 3),
-		ap214.SurfaceSideStyle(5, "", 4),
-		ap214.SurfaceStyleUsage(6, "BOTH", 5),
-		ap214.PresentationStyleAssignment(7, 6),
-		ap214.CartesianPoint(8, "", [3]step.Real{0, 0, 0}),
-		ap214.StyledItem(9, "color", []step.Reference{7}, 8),
-		ap214.Millimetre(10),
-		ap214.GeometricRepresentationContext(11, "3D", "model", 10),
-		ap214.MechanicalDesignGeometricPresentationRepresentation(12, "", 11, 9),
-		ap214.ClosedShell(13, "shell"),
-		ap214.ClosedShell(14, "void"),
-		ap214.BrepWithVoids(15, "solid", 13, 14),
-		ap214.OrientedClosedShell(16, "", 14, false),
-	)
-	requireLines(t, f, []string{
+	b := ap214.NewBuilder(testHeader())
+	colour := b.Add(ap214.ColourRGB("", 1, 0.5, 0))
+	fillColour := b.Add(ap214.FillAreaStyleColour("", colour))
+	fill := b.Add(ap214.FillAreaStyle("", fillColour))
+	fillArea := b.Add(ap214.SurfaceStyleFillArea(fill))
+	side := b.Add(ap214.SurfaceSideStyle("", fillArea))
+	usage := b.Add(ap214.SurfaceStyleUsage("BOTH", side))
+	assignment := b.Add(ap214.PresentationStyleAssignment(usage))
+	point := b.Add(ap214.CartesianPoint("", [3]step.Real{0, 0, 0}))
+	styled := b.Add(ap214.StyledItem("color", []step.Reference{assignment}, point))
+	mm := b.Add(ap214.Millimetre())
+	context := b.Add(ap214.GeometricRepresentationContext("3D", "model", mm))
+	b.Add(ap214.MechanicalDesignGeometricPresentationRepresentation("", context, styled))
+	shell := b.Add(ap214.ClosedShell("shell"))
+	void := b.Add(ap214.ClosedShell("void"))
+	b.Add(ap214.BrepWithVoids("solid", shell, void))
+	b.Add(ap214.OrientedClosedShell("", void, false))
+	requireLines(t, build(t, b), []string{
 		"#1=COLOUR_RGB('',1.,0.5,0.);",
 		"#2=FILL_AREA_STYLE_COLOUR('',#1);",
 		"#3=FILL_AREA_STYLE('',(#2));",
@@ -110,5 +113,4 @@ func TestPresentationRecords(t *testing.T) {
 		"#15=BREP_WITH_VOIDS('solid',#13,(#14));",
 		"#16=ORIENTED_CLOSED_SHELL('',*,#14,.F.);",
 	})
-	require.NoError(t, f.Write(&bytes.Buffer{}))
 }

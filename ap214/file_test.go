@@ -13,39 +13,39 @@ import (
 func TestAP214Records(t *testing.T) {
 	t.Parallel()
 	entities := []step.Entity{
-		ap214.Millimetre(1),
-		ap214.Radian(2),
-		ap214.Steradian(3),
-		ap214.GeometricRepresentationContext(4, "3D", "model", 1, 2, 3),
-		ap214.CartesianPoint(5, "origin", [3]step.Real{0, 0, 0}),
-		ap214.Direction(6, "z", [3]step.Real{0, 0, 1}),
-		ap214.Direction(7, "x", [3]step.Real{1, 0, 0}),
-		ap214.Axis2Placement3D(8, "frame", 5, 6, 7),
-		ap214.Plane(9, "plane", 8),
-		ap214.CylindricalSurface(10, "cylinder", 8, 2),
-		ap214.Circle(11, "circle", 8, 2),
-		ap214.Vector(12, "vector", 6, 4),
-		ap214.Line(13, "line", 5, 12),
-		ap214.VertexPoint(14, "vertex", 5),
-		ap214.EdgeCurve(15, "edge", 14, 14, 13, true),
-		ap214.OrientedEdge(16, "forward", 15, false),
-		ap214.EdgeLoop(17, "loop", 16),
-		ap214.FaceOuterBound(18, "outer", 17, true),
-		ap214.FaceBound(19, "inner", 17, false),
-		ap214.AdvancedFace(20, "face", 9, true, 18, 19),
-		ap214.ClosedShell(21, "shell", 20),
-		ap214.ManifoldSolidBrep(22, "brep", 21),
-		ap214.AdvancedBrepShapeRepresentation(23, "shape", 4, 22),
-		ap214.ApplicationContext(24, "automotive design"),
-		ap214.ApplicationProtocolDefinition(25, "international standard", 2003, 24),
-		ap214.ProductContext(26, "mechanical parts", 24, "mechanical"),
-		ap214.Product(27, "part-1", "Part", "example", 26),
-		ap214.ProductRelatedProductCategory(28, "part", 27),
-		ap214.ProductDefinitionFormation(29, "1", "", 27),
-		ap214.ProductDefinitionContext(30, "part definition", 24, "design"),
-		ap214.ProductDefinition(31, "design", "", 29, 30),
-		ap214.ProductDefinitionShape(32, "shape", "", 31),
-		ap214.ShapeDefinitionRepresentation(33, 32, 23),
+		ap214.Millimetre(),
+		ap214.Radian(),
+		ap214.Steradian(),
+		ap214.GeometricRepresentationContext("3D", "model", 1, 2, 3),
+		ap214.CartesianPoint("origin", [3]step.Real{0, 0, 0}),
+		ap214.Direction("z", [3]step.Real{0, 0, 1}),
+		ap214.Direction("x", [3]step.Real{1, 0, 0}),
+		ap214.Axis2Placement3D("frame", 5, 6, 7),
+		ap214.Plane("plane", 8),
+		ap214.CylindricalSurface("cylinder", 8, 2),
+		ap214.Circle("circle", 8, 2),
+		ap214.Vector("vector", 6, 4),
+		ap214.Line("line", 5, 12),
+		ap214.VertexPoint("vertex", 5),
+		ap214.EdgeCurve("edge", 14, 14, 13, true),
+		ap214.OrientedEdge("forward", 15, false),
+		ap214.EdgeLoop("loop", 16),
+		ap214.FaceOuterBound("outer", 17, true),
+		ap214.FaceBound("inner", 17, false),
+		ap214.AdvancedFace("face", 9, true, 18, 19),
+		ap214.ClosedShell("shell", 20),
+		ap214.ManifoldSolidBrep("brep", 21),
+		ap214.AdvancedBrepShapeRepresentation("shape", 4, 22),
+		ap214.ApplicationContext("automotive design"),
+		ap214.ApplicationProtocolDefinition("international standard", 2003, 24),
+		ap214.ProductContext("mechanical parts", 24, "mechanical"),
+		ap214.Product("part-1", "Part", "example", 26),
+		ap214.ProductRelatedProductCategory("part", 27),
+		ap214.ProductDefinitionFormation("1", "", 27),
+		ap214.ProductDefinitionContext("part definition", 24, "design"),
+		ap214.ProductDefinition("design", "", 29, 30),
+		ap214.ProductDefinitionShape("shape", "", 31),
+		ap214.ShapeDefinitionRepresentation(32, 23),
 	}
 	header := step.Header{
 		Description:   []string{"AP214 records"},
@@ -55,10 +55,14 @@ func TestAP214Records(t *testing.T) {
 		Organizations: []string{"Example"},
 		Schemas:       []string{"WRONG_SCHEMA"},
 	}
-	f := ap214.NewFile(header, entities...)
-	require.Equal(t, []string{ap214.Schema}, f.Header.Schemas)
+	b := ap214.NewBuilder(header)
+	for _, e := range entities {
+		b.Add(e)
+	}
+	doc := build(t, b)
+	require.Equal(t, []string{ap214.Schema}, doc.Header().Schemas)
 	require.Equal(t, []string{"WRONG_SCHEMA"}, header.Schemas)
-	encoded, err := f.Marshal()
+	encoded, err := doc.Marshal()
 	require.NoError(t, err)
 	out := string(encoded)
 	require.Contains(t, out, "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n")

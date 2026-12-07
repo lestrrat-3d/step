@@ -41,7 +41,7 @@ func (fileValues) TypedParameters(name string, params []Value) Value {
 	return Typed{Type: name, Value: List{items: params}}
 }
 func (fileValues) Part(name string, list []Value) Record {
-	return Record{Name: name, Parameters: list}
+	return Record{name: name, params: List{items: list}}
 }
 func (fileValues) String(s string, _ bool) Value { return String(s) }
 func (fileValues) Missing(omitted bool) Value {

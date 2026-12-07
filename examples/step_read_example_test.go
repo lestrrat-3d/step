@@ -10,14 +10,20 @@ import (
 )
 
 func Example_step_read() {
-	f := ap214.NewFile(step.Header{
+	b := ap214.NewBuilder(step.Header{
 		Description:   []string{"Read a point"},
 		Name:          "point.step",
 		Timestamp:     time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		Authors:       []string{"Example"},
 		Organizations: []string{"Example"},
-	}, ap214.CartesianPoint(1, "origin", [3]step.Real{0, 0, 0}))
-	data, err := f.Marshal()
+	})
+	ref := b.Add(ap214.CartesianPoint("origin", [3]step.Real{0, 0, 0}))
+	doc, err := b.Build()
+	if err != nil {
+		fmt.Printf("failed to build STEP: %s\n", err)
+		return
+	}
+	data, err := doc.Marshal()
 	if err != nil {
 		fmt.Printf("failed to write STEP: %s\n", err)
 		return
@@ -27,10 +33,14 @@ func Example_step_read() {
 		fmt.Printf("failed to read STEP: %s\n", err)
 		return
 	}
-	point := parsed.EntitiesByID()[1]
-	xyz := point.Parameters[1].(step.List)
-	fmt.Println(parsed.Header.Schemas[0])
-	fmt.Println(point.ID, point.Name, xyz.At(0), xyz.At(1), xyz.At(2))
+	point, ok := parsed.Entity(ref)
+	if !ok {
+		fmt.Printf("no entity #%d\n", ref)
+		return
+	}
+	xyz := point.Parameters().At(1).(step.List)
+	fmt.Println(parsed.Header().Schemas[0])
+	fmt.Println(point.ID(), point.Name(), xyz.At(0), xyz.At(1), xyz.At(2))
 	// Output:
 	// AUTOMOTIVE_DESIGN
 	// 1 CARTESIAN_POINT 0 0 0

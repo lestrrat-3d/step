@@ -21,7 +21,7 @@ func (p *reader) header() (Header, error) {
 		if recordName != name {
 			return Header{}, p.errorAt(at, "expected "+name)
 		}
-		if !readHeaderRecord(&h, Record{Name: recordName, Parameters: parameters}) {
+		if !readHeaderRecord(&h, recordName, parameters) {
 			return Header{}, p.errorAt(at, "invalid "+name+" parameters")
 		}
 		if err := p.expect(';'); err != nil {
@@ -31,9 +31,8 @@ func (p *reader) header() (Header, error) {
 	return h, nil
 }
 
-func readHeaderRecord(h *Header, rec Record) bool {
-	args := rec.Parameters
-	switch rec.Name {
+func readHeaderRecord(h *Header, name string, args []Value) bool {
+	switch name {
 	case "FILE_DESCRIPTION":
 		if len(args) != 2 || args[1] != String("2;1") && args[1] != String("1;1") {
 			return false

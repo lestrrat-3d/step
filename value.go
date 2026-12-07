@@ -1,6 +1,7 @@
 package step
 
 import (
+	"errors"
 	"fmt"
 	"iter"
 	"math"
@@ -90,7 +91,7 @@ func (Omitted) stepValue()     {}
 
 const maxValueDepth = 256
 
-func validateValue(v Value, ids map[uint64]struct{}, depth int) error {
+func validateValue(v Value, maxRef uint64, depth int) error {
 	if depth > maxValueDepth {
 		return fmt.Errorf("aggregate nesting exceeds %d levels", maxValueDepth)
 	}
@@ -106,7 +107,7 @@ func validateValue(v Value, ids map[uint64]struct{}, depth int) error {
 		}
 		return nil
 	case Reference:
-		if _, ok := ids[uint64(x)]; !ok {
+		if x == 0 || uint64(x) > maxRef {
 			return fmt.Errorf("reference #%d has no entity", x)
 		}
 		return nil
@@ -122,7 +123,7 @@ func validateValue(v Value, ids map[uint64]struct{}, depth int) error {
 		return nil
 	case List:
 		for i, item := range x.items {
-			if err := validateValue(item, ids, depth+1); err != nil {
+			if err := validateValue(item, maxRef, depth+1); err != nil {
 				return fmt.Errorf("list item %d: %w", i, err)
 			}
 		}
@@ -131,7 +132,7 @@ func validateValue(v Value, ids map[uint64]struct{}, depth int) error {
 		if !validKeyword(x.Type, true) {
 			return fmt.Errorf("invalid type %q", x.Type)
 		}
-		if err := validateValue(x.Value, ids, depth+1); err != nil {
+		if err := validateValue(x.Value, maxRef, depth+1); err != nil {
 			return fmt.Errorf("typed %s: %w", x.Type, err)
 		}
 		return nil
@@ -188,35 +189,219 @@ func validBinary(s string) bool {
 	return true
 }
 
-// quoteString escapes an effective string into the edition-1-compatible ASCII
-// spelling. Part 21 string length is limited on the encoded octets.
+// maxStringOctets is the Part 21 limit on an encoded string, quotes included.
+const maxStringOctets = 32769
+
+// String encoder states. A \X2\ or \X4\ run must be closed by \X0\.
+const (
+	encOutside = iota
+	encX2
+	encX4
+)
+
+// Spellings of a rune outside a run.
+const (
+	spellLiteral = iota // the rune itself, with ' and \ doubled
+	spellHex            // \X\HH
+	spellRaw            // raw UTF-8
+)
+
+const encImpossible = math.MaxInt / 2
+
+var errStringTooLong = errors.New("encoded string exceeds 32769 octets")
+
+// quoteString spells an effective string as a quoted Part 21 string token
+// within maxStringOctets whenever any spelling fits. A string of printable
+// ASCII is written literally. Any other string gets its shortest spelling
+// that uses only escapes. When that exceeds the limit, the shortest spelling
+// that may also use raw UTF-8 is used instead.
 func quoteString(s string) (string, error) {
 	if !utf8.ValidString(s) {
 		return "", fmt.Errorf("string is not valid UTF-8")
 	}
-	var b strings.Builder
-	b.WriteByte('\'')
-	for _, r := range s {
-		switch {
-		case r == '\'':
-			b.WriteString("''")
-		case r == '\\':
-			b.WriteString("\\\\")
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, "\\X\\%02X", r)
-		case r <= 0x7e:
-			b.WriteRune(r)
-		case r <= 0xffff:
-			fmt.Fprintf(&b, "\\X2\\%04X\\X0\\", r)
-		default:
-			fmt.Fprintf(&b, "\\X4\\%08X\\X0\\", r)
+	if printableASCII(s) {
+		n := len(s) + 2 + strings.Count(s, "'") + strings.Count(s, "\\")
+		if n > maxStringOctets {
+			return "", errStringTooLong
 		}
-		if b.Len()+1 > 32769 {
-			return "", fmt.Errorf("encoded string exceeds 32769 octets")
+		var b strings.Builder
+		b.Grow(n)
+		b.WriteByte('\'')
+		for i := range len(s) {
+			if s[i] == '\'' || s[i] == '\\' {
+				b.WriteByte(s[i])
+			}
+			b.WriteByte(s[i])
+		}
+		b.WriteByte('\'')
+		return b.String(), nil
+	}
+	// Every spelling takes at least one octet per rune.
+	runes := utf8.RuneCountInString(s)
+	if runes+2 > maxStringOctets {
+		return "", errStringTooLong
+	}
+	plan := make([]byte, 3*runes)
+	n := planString(s, plan, false)
+	if n > maxStringOctets {
+		n = planString(s, plan, true)
+	}
+	if n > maxStringOctets {
+		return "", errStringTooLong
+	}
+	return writePlannedString(s, plan, n), nil
+}
+
+func printableASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
 		}
 	}
+	return true
+}
+
+// spellOutside returns the cost and spelling of r outside a run.
+func spellOutside(r rune, raw bool) (int, byte) {
+	switch {
+	case r == '\'' || r == '\\':
+		return 2, spellLiteral
+	case r >= 0x20 && r <= 0x7e:
+		return 1, spellLiteral
+	case r < 0x80:
+		return 5, spellHex
+	case raw:
+		return utf8.RuneLen(r), spellRaw
+	case r <= 0xff:
+		return 5, spellHex
+	default:
+		return encImpossible, 0
+	}
+}
+
+func runeCost(state int, r rune, raw bool) (int, byte) {
+	switch state {
+	case encOutside:
+		return spellOutside(r, raw)
+	case encX2:
+		if r > 0xffff {
+			return encImpossible, 0
+		}
+		return 4, 0
+	default:
+		return 8, 0
+	}
+}
+
+// switchCost is the cost of moving between states before a rune: 4 octets to
+// open a run, 4 to close one, and 8 to close one run and open the other.
+func switchCost(from, to int) int {
+	switch {
+	case from == to:
+		return 0
+	case from == encOutside || to == encOutside:
+		return 4
+	default:
+		return 8
+	}
+}
+
+// planString finds the shortest spelling of s with a dynamic program over
+// its runes and returns its length in octets, quotes included. plan holds
+// three bytes per rune. On return, plan[3*i] holds the state of rune i in its
+// low two bits and its spelling above them. Ties prefer the outside state,
+// then \X2\, then \X4\.
+func planString(s string, plan []byte, raw bool) int {
+	cost := [3]int{0, encImpossible, encImpossible}
+	i := 0
+	for _, r := range s {
+		var next [3]int
+		for state := range 3 {
+			next[state] = encImpossible
+			rc, spell := runeCost(state, r, raw)
+			if rc >= encImpossible {
+				continue
+			}
+			for prev := range 3 {
+				if cost[prev] >= encImpossible {
+					continue
+				}
+				if c := cost[prev] + switchCost(prev, state) + rc; c < next[state] {
+					next[state] = c
+					plan[3*i+state] = byte(prev) | spell<<2
+				}
+			}
+		}
+		cost = next
+		i++
+	}
+	best, state := encImpossible, encOutside
+	for last := range 3 {
+		if c := cost[last] + switchCost(last, encOutside); c < best {
+			best, state = c, last
+		}
+	}
+	if best >= encImpossible {
+		return best
+	}
+	// Walk back from the last rune, replacing each row with its chosen step.
+	for i--; i >= 0; i-- {
+		step := plan[3*i+state]
+		plan[3*i] = byte(state) | step&^3
+		state = int(step & 3)
+	}
+	return best + 2
+}
+
+func writePlannedString(s string, plan []byte, n int) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(n)
 	b.WriteByte('\'')
-	return b.String(), nil
+	state := encOutside
+	i := 0
+	for _, r := range s {
+		next, spell := int(plan[3*i]&3), plan[3*i]>>2
+		i++
+		if next != state {
+			if state != encOutside {
+				b.WriteString(`\X0\`)
+			}
+			switch next {
+			case encX2:
+				b.WriteString(`\X2\`)
+			case encX4:
+				b.WriteString(`\X4\`)
+			}
+			state = next
+		}
+		switch {
+		case state == encX2:
+			for shift := 12; shift >= 0; shift -= 4 {
+				b.WriteByte(hex[r>>shift&0xf])
+			}
+		case state == encX4:
+			for shift := 28; shift >= 0; shift -= 4 {
+				b.WriteByte(hex[r>>shift&0xf])
+			}
+		case spell == spellHex:
+			b.WriteString(`\X\`)
+			b.WriteByte(hex[r>>4])
+			b.WriteByte(hex[r&0xf])
+		case spell == spellRaw:
+			b.WriteRune(r)
+		default:
+			if r == '\'' || r == '\\' {
+				b.WriteRune(r)
+			}
+			b.WriteRune(r)
+		}
+	}
+	if state != encOutside {
+		b.WriteString(`\X0\`)
+	}
+	b.WriteByte('\'')
+	return b.String()
 }
 
 func realToken(v Real) string {

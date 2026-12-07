@@ -41,17 +41,17 @@ func (e *ParseError) Error() string {
 }
 
 // Read reads one Part 21 exchange file using the default limits.
-func Read(r io.Reader) (File, error) {
+func Read(r io.Reader) (Document, error) {
 	return ReadWithLimits(r, ReadLimits{})
 }
 
 // ReadWithLimits reads one Part 21 file with the given limits. The file must
 // have the three standard header records and one unnamed DATA section.
-// ReadWithLimits returns a zero File on error.
-func ReadWithLimits(r io.Reader, limits ReadLimits) (File, error) {
+// ReadWithLimits returns a zero Document on error.
+func ReadWithLimits(r io.Reader, limits ReadLimits) (Document, error) {
 	p, err := newReader(r, limits)
 	if err != nil {
-		return File{}, err
+		return Document{}, err
 	}
 	return p.file()
 }
@@ -98,16 +98,6 @@ func readerForBytes(src []byte, limits ReadLimits, keepLineEndings bool) (*reade
 		logical = slices.DeleteFunc(bytes.Clone(src), func(c byte) bool { return c == '\r' || c == '\n' })
 	}
 	return &reader{src: logical, physical: src, limits: limits, keepLineEndings: keepLineEndings}, nil
-}
-
-// EntitiesByID returns a new map of the file's entities keyed by instance ID.
-// Entity values share their parameter and component slices with the file.
-func (f File) EntitiesByID() map[uint64]Entity {
-	index := make(map[uint64]Entity, len(f.Entities))
-	for _, e := range f.Entities {
-		index[e.ID] = e
-	}
-	return index
 }
 
 type reader struct {
@@ -205,33 +195,33 @@ func (p *reader) marker(name string) error {
 	return p.expect(';')
 }
 
-func (p *reader) file() (File, error) {
+func (p *reader) file() (Document, error) {
 	for _, name := range []string{"ISO-10303-21", "HEADER"} {
 		if err := p.marker(name); err != nil {
-			return File{}, err
+			return Document{}, err
 		}
 	}
 	h, err := p.header()
 	if err != nil {
-		return File{}, err
+		return Document{}, err
 	}
 	for _, name := range []string{"ENDSEC", "DATA"} {
 		if err := p.marker(name); err != nil {
-			return File{}, err
+			return Document{}, err
 		}
 	}
 
 	p.refs = make(map[uint64]int)
 	entities, err := p.data()
 	if err != nil {
-		return File{}, err
+		return Document{}, err
 	}
 	if err := p.marker("END-ISO-10303-21"); err != nil {
-		return File{}, err
+		return Document{}, err
 	}
 	p.next()
 	if p.pos != len(p.src) || p.comment != 0 {
-		return File{}, p.fail("unexpected content after end of file")
+		return Document{}, p.fail("unexpected content after end of file")
 	}
 	firstMissing := len(p.src)
 	var missing uint64
@@ -241,9 +231,13 @@ func (p *reader) file() (File, error) {
 		}
 	}
 	if missing != 0 {
-		return File{}, p.errorAt(firstMissing, fmt.Sprintf("reference #%d has no entity", missing))
+		return Document{}, p.errorAt(firstMissing, fmt.Sprintf("reference #%d has no entity", missing))
 	}
-	return File{Header: h, Entities: entities}, nil
+	index := make(map[uint64]int, len(entities))
+	for i, e := range entities {
+		index[e.id] = i
+	}
+	return Document{&document{header: h, entities: entities, index: index}}, nil
 }
 
 func (p *reader) data() ([]Entity, error) {
@@ -255,7 +249,7 @@ func (p *reader) data() ([]Entity, error) {
 			return true, nil
 		}
 		p.ids[id] = struct{}{}
-		entities = append(entities, Entity{ID: id, Name: name, Parameters: params, Components: parts})
+		entities = append(entities, Entity{id: id, name: name, params: List{items: params}, components: parts})
 		return false, nil
 	})
 	if err != nil {
