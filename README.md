@@ -4,20 +4,23 @@
 files with one unnamed DATA section. The `ap214` subpackage supplies
 constructors for `AUTOMOTIVE_DESIGN` records.
 
-- `step.Read` and `step.ReadWithLimits` validate the complete exchange
-  envelope and return a `step.File` with its header and ordered records.
-  `File.EntitiesByID` indexes the records by instance ID. Each encoded
-  string can occupy up to 32,769 bytes including its quotes.
+- `step.NewDecoder(r).Decode()` reads a complete exchange structure and
+  returns a read-only `step.Document`. Set `Decoder.Limits` to change the
+  input limits. Set `Decoder.AllowUnresolvedReferences` to accept
+  references to instances missing from the file.
+- `step.NewBuilder(header)` constructs a `Document`. `Add` assigns IDs
+  1, 2, … and returns a reference to each entity. `Reserve` and `Define`
+  create forward and cyclic references. `Build` validates the result.
+- `Document.Write` and `Document.Marshal` write either kind of `Document`.
 - `step.DecodeLegacyData` builds the caller's values directly from the
-  DATA section using Decad's historical grammar. It passes strings with
-  their escape directives undecoded, and these count against the
-  whole-input byte limit. Integer literals outside signed 64-bit range are
-  returned as `Real` if they round to finite float64 values.
+  DATA section using Decad's historical grammar. Other applications use
+  `Decoder`.
 
-The readers default to 64 MiB, 1 million DATA entities, and 4 million
+The decoder defaults to 64 MiB, 1 million DATA entities, and 4 million
 parameter values. Nested values can go 256 levels deep. Syntax errors report
 a line and byte column.
 
-See the [reader example](examples/step_read_example_test.go) for writing and
-reading a Cartesian point, the other executable examples in `examples/`, and
-the supported Part 21 syntax in `docs/step-design.md`.
+See the [build example](examples/step_build_example_test.go) for a forward
+reference, the [reader example](examples/step_read_example_test.go) for
+writing and reading a Cartesian point, the other executable examples in
+`examples/`, and the supported Part 21 syntax in `docs/step-design.md`.
