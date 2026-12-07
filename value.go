@@ -2,6 +2,7 @@ package step
 
 import (
 	"fmt"
+	"iter"
 	"math"
 	"strconv"
 	"strings"
@@ -30,8 +31,39 @@ type Enumeration string
 // first digit (0–3) states the number of unused bits; the rest are hex digits.
 type Binary string
 
-// List is a possibly empty, possibly nested Part 21 aggregate.
-type List []Value
+// List is an immutable, possibly empty, possibly nested Part 21 aggregate.
+// The zero List is empty.
+type List struct{ items []Value }
+
+// NewList returns a List holding a copy of items. A literal list that mixes
+// value types needs an explicit type argument: NewList[Value](...).
+func NewList[T Value](items ...T) List {
+	if len(items) == 0 {
+		return List{}
+	}
+	values := make([]Value, len(items))
+	for i, item := range items {
+		values[i] = item
+	}
+	return List{items: values}
+}
+
+// Len returns the number of items in l.
+func (l List) Len() int { return len(l.items) }
+
+// At returns item i of l. It panics when i is out of range, like a slice index.
+func (l List) At(i int) Value { return l.items[i] }
+
+// All yields each index and item of l in order.
+func (l List) All() iter.Seq2[int, Value] {
+	return func(yield func(int, Value) bool) {
+		for i, item := range l.items {
+			if !yield(i, item) {
+				return
+			}
+		}
+	}
+}
 
 // Typed is a parameter whose EXPRESS type is stated explicitly.
 type Typed struct {
@@ -89,7 +121,7 @@ func validateValue(v Value, ids map[uint64]struct{}, depth int) error {
 		}
 		return nil
 	case List:
-		for i, item := range x {
+		for i, item := range x.items {
 			if err := validateValue(item, ids, depth+1); err != nil {
 				return fmt.Errorf("list item %d: %w", i, err)
 			}

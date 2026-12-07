@@ -34,18 +34,13 @@ Reading a file emitted by `File.Write` within the reader's limits preserves
 its values. Rewriting a file normalizes its formatting, timestamps, and
 implementation level. See `ReadLimits` for the configurable input limits.
 
-`ReadDataWithLimits` reads the first unnamed DATA section and accepts an
-omitted or incomplete exchange envelope. It returns undecoded strings as
-`RawString` and leaves reference resolution to the caller. The input byte
-limit covers the entire input, including raw strings. Entity and value limits
-apply to the selected section, and duplicate IDs and invalid record syntax
-remain errors.
-
-`BuildDataWithLimits` uses Decad's historical DATA grammar. It starts at
+`DecodeLegacyData` uses Decad's historical DATA grammar. It starts at
 the first literal `DATA;` and stops at an uppercase `ENDSEC` prefix.
-It keeps physical line breaks in quoted strings, accepts zero instance
-IDs and references, and reads typed arguments as lists. It accepts
-signed leading decimals such as `-.5`. The caller supplies value
+It keeps physical line breaks in quoted strings, passes strings with
+escape directives undecoded, accepts zero instance IDs and references,
+and reads typed arguments as lists. It accepts signed leading decimals
+such as `-.5` and returns integer literals outside signed 64-bit range
+as `Real` when they round to finite float64 values. The caller supplies value
 constructors and an insertion function that reports duplicate IDs.
 Constructor and insertion inputs can outlive the call. Keep the source
 bytes unchanged during parsing and discard the result if parsing fails.

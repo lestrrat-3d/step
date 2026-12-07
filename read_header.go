@@ -55,11 +55,11 @@ func readHeaderRecord(h *Header, rec Record) bool {
 
 func headerStrings(v Value, maxRunes int) []string {
 	list, ok := v.(List)
-	if !ok || len(list) == 0 {
+	if !ok || len(list.items) == 0 {
 		return nil
 	}
-	result := make([]string, 0, len(list))
-	for _, v := range list {
+	result := make([]string, 0, len(list.items))
+	for _, v := range list.items {
 		s, ok := v.(String)
 		if !ok || utf8.RuneCountInString(string(s)) > maxRunes {
 			return nil

@@ -297,7 +297,7 @@ func (e *emitter) value(v Value) {
 		e.line("\"")
 	case List:
 		e.line("(")
-		for i, value := range x {
+		for i, value := range x.items {
 			if i > 0 {
 				e.line(",")
 			}

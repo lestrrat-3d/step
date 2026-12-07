@@ -28,9 +28,10 @@ func Example_step_read() {
 		return
 	}
 	point := parsed.EntitiesByID()[1]
+	xyz := point.Parameters[1].(step.List)
 	fmt.Println(parsed.Header.Schemas[0])
-	fmt.Println(point.ID, point.Name, point.Parameters[1])
+	fmt.Println(point.ID, point.Name, xyz.At(0), xyz.At(1), xyz.At(2))
 	// Output:
 	// AUTOMOTIVE_DESIGN
-	// 1 CARTESIAN_POINT [0 0 0]
+	// 1 CARTESIAN_POINT 0 0 0
 }

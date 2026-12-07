@@ -24,8 +24,8 @@ func TestReadWriterRoundTrip(t *testing.T) {
 		},
 	}
 	want.Entities[1].Parameters = append(want.Entities[1].Parameters,
-		step.List{step.Integer(math.MinInt64), step.Integer(math.MaxInt64), step.Real(1e-100)},
-		step.List(nil))
+		step.NewList[step.Value](step.Integer(math.MinInt64), step.Integer(math.MaxInt64), step.Real(1e-100)),
+		step.List{})
 	want.Entities = append(want.Entities, step.Entity{ID: math.MaxUint64, Name: "ANOTHER", Parameters: []step.Value{step.Reference(2)}})
 
 	encoded := marshal(t, want)
@@ -38,7 +38,7 @@ func TestReadWriterRoundTrip(t *testing.T) {
 		t.Fatal("read changed header metadata or the number of entities")
 	}
 	list, ok := got.Entities[1].Parameters[7].(step.List)
-	if !ok || len(list) != 3 || list[1] != step.Integer(math.MaxInt64) {
+	if !ok || list.Len() != 3 || list.At(1) != step.Integer(math.MaxInt64) {
 		t.Fatal("read lost integer precision")
 	}
 	if !bytes.Equal(marshal(t, got), encoded) {

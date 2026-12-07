@@ -8,13 +8,11 @@ constructors for `AUTOMOTIVE_DESIGN` records.
   envelope and return a `step.File` with its header and ordered records.
   `File.EntitiesByID` indexes the records by instance ID. Each encoded
   string can occupy up to 32,769 bytes including its quotes.
-- `step.ReadDataWithLimits` extracts the first unnamed DATA section.
-  It accepts incomplete or missing headers, leaves reference resolution
-  to the caller, and returns undecoded strings as `RawString`. Raw strings
-  count against the whole-input byte limit. Integer literals outside signed
-  64-bit range are returned as `Real` if they round to finite float64 values.
-- `step.BuildDataWithLimits` builds the caller's values directly from the
-  DATA section using Decad's historical grammar.
+- `step.DecodeLegacyData` builds the caller's values directly from the
+  DATA section using Decad's historical grammar. It passes strings with
+  their escape directives undecoded, and these count against the
+  whole-input byte limit. Integer literals outside signed 64-bit range are
+  returned as `Real` if they round to finite float64 values.
 
 The readers default to 64 MiB, 1 million DATA entities, and 4 million
 parameter values. Nested values can go 256 levels deep. Syntax errors report
