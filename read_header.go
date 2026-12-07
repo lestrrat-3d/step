@@ -28,6 +28,10 @@ func (p *reader) header() (Header, error) {
 			return Header{}, err
 		}
 	}
+	// An error here means the reader and writer header rules differ.
+	if err := validateHeader(h); err != nil {
+		return Header{}, err
+	}
 	return h, nil
 }
 
@@ -37,6 +41,7 @@ func readHeaderRecord(h *Header, name string, args []Value) bool {
 		if len(args) != 2 || args[1] != String("2;1") && args[1] != String("1;1") {
 			return false
 		}
+		h.ImplementationLevel = string(args[1].(String))
 		h.Description = headerStrings(args[0], 256)
 		return h.Description != nil
 	case "FILE_NAME":

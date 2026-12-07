@@ -13,7 +13,7 @@ import (
 )
 
 func decode(src string) (step.Document, error) {
-	return step.Read(strings.NewReader(src))
+	return step.NewDecoder(strings.NewReader(src)).Decode()
 }
 
 // entityAt returns the entity at position i of doc.
@@ -28,7 +28,7 @@ func entityAt(t *testing.T, doc step.Document, i int) step.Entity {
 	return step.Entity{}
 }
 
-func TestReadWriterRoundTrip(t *testing.T) {
+func TestDecodeBuiltRoundTrip(t *testing.T) {
 	t.Parallel()
 	header := sampleHeader()
 	header.Description = []string{"O'Brien\\日本\n😀"}
@@ -47,7 +47,7 @@ func TestReadWriterRoundTrip(t *testing.T) {
 	want := build(t, header, entities...)
 
 	encoded := marshal(t, want)
-	got, err := step.Read(bytes.NewReader(encoded))
+	got, err := step.NewDecoder(bytes.NewReader(encoded)).Decode()
 	require.NoError(t, err)
 	require.Equal(t, want.Header().Description, got.Header().Description)
 	require.True(t, got.Header().Timestamp.Equal(want.Header().Timestamp))
@@ -65,7 +65,7 @@ func TestReadWriterRoundTrip(t *testing.T) {
 	require.Equal(t, "!UNKNOWN", unknown.Components()[0].Name())
 }
 
-func TestReadCommentsAndHeaderVariants(t *testing.T) {
+func TestDecodeCommentsAndHeaderVariants(t *testing.T) {
 	t.Parallel()
 	src := sampleText
 	src = strings.Replace(src, "HEADER;", "header /* DATA; */ ;", 1)
@@ -76,12 +76,13 @@ func TestReadCommentsAndHeaderVariants(t *testing.T) {
 	doc, err := decode(src + " /* trailing comment */")
 	require.NoError(t, err)
 	require.True(t, doc.Header().Timestamp.Equal(sampleHeader().Timestamp))
+	require.Equal(t, "1;1", doc.Header().ImplementationLevel)
 	point := entityAt(t, doc, 0)
 	require.Equal(t, "POINT", point.Name())
 	require.Equal(t, step.String("µ"), point.Parameters().At(0))
 }
 
-func TestReadPhysicalLineDelimiters(t *testing.T) {
+func TestDecodePhysicalLineDelimiters(t *testing.T) {
 	t.Parallel()
 	fold := strings.NewReplacer("DATA;", "DA\r\nTA;", "POINT", "POI\nNT", "origin", "or\r\nig\nin",
 		".T.", ".T\n.", "0AF", "0A\r\nF", "1.E+20", "1.E\r+20")
@@ -90,7 +91,7 @@ func TestReadPhysicalLineDelimiters(t *testing.T) {
 	require.Equal(t, sampleText, string(marshal(t, doc)))
 }
 
-func TestReadMalformed(t *testing.T) {
+func TestDecodeMalformed(t *testing.T) {
 	t.Parallel()
 	src := sampleText
 	cases := []struct {
@@ -137,7 +138,7 @@ func TestReadMalformed(t *testing.T) {
 	}
 }
 
-func TestReadLimits(t *testing.T) {
+func TestDecodeLimits(t *testing.T) {
 	t.Parallel()
 	src := []byte(sampleText)
 	for _, limits := range []step.ReadLimits{
@@ -145,11 +146,15 @@ func TestReadLimits(t *testing.T) {
 		{MaxEntities: 1},
 		{MaxValues: 1},
 	} {
-		if _, err := step.ReadWithLimits(bytes.NewReader(src), limits); !errors.Is(err, step.ErrReadLimit) {
+		d := step.NewDecoder(bytes.NewReader(src))
+		d.Limits = limits
+		if _, err := d.Decode(); !errors.Is(err, step.ErrReadLimit) {
 			t.Fatalf("got %v with limits %+v, want ErrReadLimit", err, limits)
 		}
 	}
-	if _, err := step.ReadWithLimits(bytes.NewReader(src), step.ReadLimits{MaxBytes: int64(len(src)), MaxEntities: 2}); err != nil {
+	d := step.NewDecoder(bytes.NewReader(src))
+	d.Limits = step.ReadLimits{MaxBytes: int64(len(src)), MaxEntities: 2}
+	if _, err := d.Decode(); err != nil {
 		t.Fatalf("input at the limit failed: %v", err)
 	}
 
@@ -168,9 +173,15 @@ type failingReader struct{}
 
 func (failingReader) Read([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
-func TestReadIOError(t *testing.T) {
+func TestDecodeIOError(t *testing.T) {
 	t.Parallel()
-	if _, err := step.Read(failingReader{}); !errors.Is(err, io.ErrClosedPipe) {
+	if _, err := step.NewDecoder(failingReader{}).Decode(); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("got %v, want ErrClosedPipe", err)
 	}
+}
+
+func TestDecodeNilReader(t *testing.T) {
+	t.Parallel()
+	_, err := step.NewDecoder(nil).Decode()
+	require.EqualError(t, err, "step: nil reader")
 }

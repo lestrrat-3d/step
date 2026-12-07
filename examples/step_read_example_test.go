@@ -28,7 +28,7 @@ func Example_step_read() {
 		fmt.Printf("failed to write STEP: %s\n", err)
 		return
 	}
-	parsed, err := step.Read(bytes.NewReader(data))
+	parsed, err := step.NewDecoder(bytes.NewReader(data)).Decode()
 	if err != nil {
 		fmt.Printf("failed to read STEP: %s\n", err)
 		return

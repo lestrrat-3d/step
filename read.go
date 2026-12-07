@@ -40,22 +40,6 @@ func (e *ParseError) Error() string {
 	return fmt.Sprintf("step: line %d, column %d: %s", e.Line, e.Column, e.Message)
 }
 
-// Read reads one Part 21 exchange file using the default limits.
-func Read(r io.Reader) (Document, error) {
-	return ReadWithLimits(r, ReadLimits{})
-}
-
-// ReadWithLimits reads one Part 21 file with the given limits. The file must
-// have the three standard header records and one unnamed DATA section.
-// ReadWithLimits returns a zero Document on error.
-func ReadWithLimits(r io.Reader, limits ReadLimits) (Document, error) {
-	p, err := newReader(r, limits)
-	if err != nil {
-		return Document{}, err
-	}
-	return p.file()
-}
-
 func newReader(r io.Reader, limits ReadLimits) (*reader, error) {
 	if r == nil {
 		return nil, errors.New("step: nil reader")
@@ -108,7 +92,8 @@ type reader struct {
 	limits          ReadLimits
 	valueCount      int
 	refs            map[uint64]int // First source offset of each reference.
-	ids             map[uint64]struct{}
+	index           map[uint64]int // Position of each entity.
+	allowUnresolved bool
 	dataOnly        bool
 	keepLineEndings bool
 	legacyData      bool
@@ -195,7 +180,7 @@ func (p *reader) marker(name string) error {
 	return p.expect(';')
 }
 
-func (p *reader) file() (Document, error) {
+func (p *reader) document() (Document, error) {
 	for _, name := range []string{"ISO-10303-21", "HEADER"} {
 		if err := p.marker(name); err != nil {
 			return Document{}, err
@@ -211,7 +196,9 @@ func (p *reader) file() (Document, error) {
 		}
 	}
 
-	p.refs = make(map[uint64]int)
+	if !p.allowUnresolved {
+		p.refs = make(map[uint64]int)
+	}
 	entities, err := p.data()
 	if err != nil {
 		return Document{}, err
@@ -226,29 +213,25 @@ func (p *reader) file() (Document, error) {
 	firstMissing := len(p.src)
 	var missing uint64
 	for id, pos := range p.refs {
-		if _, exists := p.ids[id]; !exists && pos < firstMissing {
+		if _, exists := p.index[id]; !exists && pos < firstMissing {
 			firstMissing, missing = pos, id
 		}
 	}
 	if missing != 0 {
 		return Document{}, p.errorAt(firstMissing, fmt.Sprintf("reference #%d has no entity", missing))
 	}
-	index := make(map[uint64]int, len(entities))
-	for i, e := range entities {
-		index[e.id] = i
-	}
-	return Document{&document{header: h, entities: entities, index: index}}, nil
+	return Document{&document{header: h, entities: entities, index: p.index}}, nil
 }
 
 func (p *reader) data() ([]Entity, error) {
 	var entities []Entity
-	p.ids = make(map[uint64]struct{})
+	p.index = make(map[uint64]int)
 	parser := dataParser[Value, Record, fileValues]{reader: p}
 	err := parser.data(func(id uint64, name string, params []Value, parts []Record) (bool, error) {
-		if _, exists := p.ids[id]; exists {
+		if _, exists := p.index[id]; exists {
 			return true, nil
 		}
-		p.ids[id] = struct{}{}
+		p.index[id] = len(entities)
 		entities = append(entities, Entity{id: id, name: name, params: List{items: params}, components: parts})
 		return false, nil
 	})

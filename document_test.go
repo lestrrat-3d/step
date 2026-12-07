@@ -1,6 +1,8 @@
 package step_test
 
 import (
+	"bytes"
+	"reflect"
 	"testing"
 
 	"github.com/lestrrat-3d/step"
@@ -65,3 +67,48 @@ func TestDocumentEntity(t *testing.T) {
 	}
 	require.Equal(t, []string{"POINT", "PAIR"}, names)
 }
+
+func TestReadOnlyTypes(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []reflect.Type{
+		reflect.TypeFor[step.Entity](),
+		reflect.TypeFor[step.Record](),
+		reflect.TypeFor[step.List](),
+		reflect.TypeFor[step.Builder](),
+	} {
+		for field := range typ.Fields() {
+			require.False(t, field.IsExported(), "%s.%s is exported", typ.Name(), field.Name)
+		}
+	}
+	doc := reflect.TypeFor[step.Document]()
+	require.Equal(t, 1, doc.NumField())
+	require.False(t, doc.Field(0).IsExported())
+	require.Equal(t, reflect.Pointer, doc.Field(0).Type.Kind())
+	require.Equal(t, doc, reflect.TypeOf((*step.Decoder).Decode).Out(0))
+	require.Equal(t, doc, reflect.TypeOf((*step.Builder).Build).Out(0))
+
+	// Overwriting a copy leaves the original unchanged.
+	original := sampleDocument(t)
+	cp := original
+	overwrite(&cp)
+	require.Zero(t, cp.Len())
+	require.Equal(t, 2, original.Len())
+}
+
+func TestZeroDocument(t *testing.T) {
+	t.Parallel()
+	var doc step.Document
+	require.Zero(t, doc.Len())
+	for range doc.All() {
+		t.Fatal("the zero Document yielded an entity")
+	}
+	_, ok := doc.Entity(1)
+	require.False(t, ok)
+	require.Equal(t, step.Header{}, doc.Header())
+	require.EqualError(t, doc.Write(&bytes.Buffer{}), "step: zero Document")
+	data, err := doc.Marshal()
+	require.Error(t, err)
+	require.Nil(t, data)
+}
+
+func overwrite(doc *step.Document) { *doc = step.Document{} }
